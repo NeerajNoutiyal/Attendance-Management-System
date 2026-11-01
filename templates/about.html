@@ -4,35 +4,1036 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>About - AttendFlow</title>
+    <meta name="theme-color" content="#101827">
+
+    <title>About AttendFlow | Management Portal</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+    <style>
+        /* ATTENDFLOW ABOUT PAGE */
+
+        .about-page {
+            --bg: #101827;
+            --surface: #182338;
+            --text: #e7edf8;
+            --muted: #a0aec4;
+            --border: #2b3950;
+            --blue: #3978f6;
+
+            margin: 0;
+            min-height: 100vh;
+            background: var(--bg);
+            color: var(--text);
+            font-family: Inter, "Segoe UI", Arial, sans-serif;
+        }
+
+        .about-page *,
+        .about-page *::before,
+        .about-page *::after {
+            box-sizing: border-box;
+        }
+
+        .about-page a {
+            color: inherit;
+            text-decoration: none;
+        }
+
+        .about-layout {
+            min-height: 100vh;
+        }
+
+        /* SIDEBAR */
+
+        .about-sidebar {
+            position: fixed;
+            inset: 0 auto 0 0;
+            z-index: 20;
+            display: flex;
+            flex-direction: column;
+            width: 250px;
+            padding: 26px 18px;
+            background: linear-gradient(160deg, #172641, #20385f);
+            color: white;
+        }
+
+        .about-brand {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 48px;
+            padding: 0 4px;
+        }
+
+        .about-brand-icon {
+            display: grid;
+            place-items: center;
+            width: 46px;
+            height: 46px;
+            flex-shrink: 0;
+            border-radius: 14px;
+            background: linear-gradient(135deg, #4387ff, #7756e9);
+            box-shadow: 0 6px 18px #3676f84a;
+            font-size: 25px;
+            font-weight: 800;
+        }
+
+        .about-brand-name {
+            font-size: 21px;
+            font-weight: 800;
+            letter-spacing: -.6px;
+        }
+
+        .about-brand-name span {
+            color: #55b1ff;
+        }
+
+        .about-brand small {
+            display: block;
+            margin-top: 4px;
+            color: #aebfda;
+            font-size: 10px;
+            letter-spacing: 1.1px;
+            font-weight: 700;
+        }
+
+        .about-nav-label {
+            margin: 0 12px 13px;
+            color: #8498b8;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 1.5px;
+        }
+
+        .about-nav {
+            display: grid;
+            gap: 8px;
+        }
+
+        .about-nav a {
+            display: flex;
+            align-items: center;
+            gap: 13px;
+            padding: 14px;
+            border-radius: 10px;
+            color: #d6e0f1;
+            font-size: 13px;
+            font-weight: 600;
+            transition: .2s;
+        }
+
+        .about-nav a:hover {
+            background: #ffffff12;
+        }
+
+        .about-nav a.active {
+            background: linear-gradient(100deg, #3679f6, #4268d8);
+            color: white;
+            box-shadow: 0 5px 15px #2869dc30;
+        }
+
+        .about-nav-icon {
+            width: 22px;
+            text-align: center;
+            font-size: 19px;
+        }
+
+        .about-sidebar-bottom {
+            margin-top: auto;
+            padding-top: 18px;
+            border-top: 1px solid #ffffff20;
+        }
+
+        .about-admin {
+            display: flex;
+            align-items: center;
+            gap: 11px;
+            margin-bottom: 17px;
+        }
+
+        .about-admin-avatar {
+            display: grid;
+            place-items: center;
+            width: 40px;
+            height: 40px;
+            border-radius: 12px;
+            background: #e3ebff;
+            color: #376fe0;
+            font-weight: 800;
+            font-size: 12px;
+        }
+
+        .about-admin strong,
+        .about-admin small {
+            display: block;
+        }
+
+        .about-admin strong {
+            font-size: 12px;
+        }
+
+        .about-admin small {
+            margin-top: 5px;
+            color: #aebfda;
+            font-size: 11px;
+        }
+
+        .about-sidebar-note {
+            color: #aebfda;
+            font-size: 10px;
+            line-height: 1.6;
+        }
+
+        /* MAIN */
+
+        .about-main {
+            min-height: 100vh;
+            margin-left: 250px;
+        }
+
+        .about-topbar {
+            position: sticky;
+            top: 0;
+            z-index: 10;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            min-height: 76px;
+            padding: 12px 34px;
+            border-bottom: 1px solid var(--border);
+            background: #182338f5;
+            backdrop-filter: blur(12px);
+        }
+
+        .about-breadcrumb {
+            color: var(--muted);
+            font-size: 13px;
+        }
+
+        .about-breadcrumb span {
+            margin: 0 10px;
+            color: #71819b;
+        }
+
+        .about-breadcrumb strong {
+            color: var(--text);
+        }
+
+        .about-top-right {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .about-status {
+            padding: 8px 13px;
+            border-radius: 22px;
+            background: #e8f0ff;
+            color: #2865df;
+            font-size: 10px;
+            font-weight: 800;
+        }
+
+        .about-top-avatar {
+            display: grid;
+            place-items: center;
+            width: 39px;
+            height: 39px;
+            border-radius: 50%;
+            background: #e3ebff;
+            color: #376fe0;
+            font-size: 12px;
+            font-weight: 800;
+        }
+
+        .about-content {
+            width: 100%;
+            max-width: 1200px;
+            margin: auto;
+            padding: 38px 35px;
+        }
+
+        /* HERO */
+
+        .about-hero {
+            position: relative;
+            overflow: hidden;
+            padding: 39px;
+            margin-bottom: 30px;
+            border: 1px solid #30466d;
+            border-radius: 19px;
+            background:
+                radial-gradient(circle at 90% 20%, #526ee044, transparent 30%),
+                linear-gradient(115deg, #1b3155, #202d50 60%, #342d64);
+        }
+
+        .about-hero-content {
+            position: relative;
+            z-index: 1;
+            max-width: 730px;
+        }
+
+        .about-eyebrow {
+            display: inline-block;
+            margin-bottom: 14px;
+            color: #76aaff;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 1.8px;
+        }
+
+        .about-hero h1 {
+            margin: 0 0 15px;
+            color: white;
+            font-size: clamp(28px, 3.5vw, 40px);
+            line-height: 1.2;
+            letter-spacing: -1px;
+        }
+
+        .about-hero p {
+            margin: 0;
+            color: #c0cee7;
+            font-size: 13px;
+            line-height: 1.9;
+        }
+
+        .about-hero-decoration {
+            position: absolute;
+            top: 10px;
+            right: 45px;
+            color: #ffffff12;
+            font-size: 145px;
+            font-weight: 800;
+        }
+
+        /* COMMON SECTIONS */
+
+        .about-section {
+            margin-bottom: 32px;
+        }
+
+        .about-section-heading {
+            margin-bottom: 17px;
+        }
+
+        .about-section-heading h2 {
+            margin: 0;
+            font-size: 19px;
+            letter-spacing: -.4px;
+        }
+
+        .about-section-heading p {
+            margin: 7px 0 0;
+            color: var(--muted);
+            font-size: 11px;
+            line-height: 1.7;
+        }
+
+        /* OVERVIEW */
+
+        .about-overview {
+            display: grid;
+            grid-template-columns: 1.5fr 1fr;
+            gap: 16px;
+        }
+
+        .about-card {
+            padding: 24px;
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            background: var(--surface);
+        }
+
+        .about-card-icon {
+            display: grid;
+            place-items: center;
+            width: 43px;
+            height: 43px;
+            margin-bottom: 16px;
+            border-radius: 12px;
+            background: #263d61;
+            color: #75a6ff;
+            font-size: 21px;
+        }
+
+        .about-card h3 {
+            margin: 0 0 11px;
+            font-size: 15px;
+        }
+
+        .about-card p {
+            margin: 0;
+            color: var(--muted);
+            font-size: 12px;
+            line-height: 1.9;
+        }
+
+        .about-purpose-card {
+            background: linear-gradient(145deg, #1d2d49, #1b263d);
+        }
+
+        /* FEATURES */
+
+        .about-feature-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 14px;
+        }
+
+        .about-feature-card {
+            padding: 20px;
+            border: 1px solid var(--border);
+            border-radius: 13px;
+            background: var(--surface);
+            transition: .2s ease;
+        }
+
+        .about-feature-card:hover {
+            transform: translateY(-3px);
+            border-color: #3978f6;
+        }
+
+        .about-feature-icon {
+            display: grid;
+            place-items: center;
+            width: 39px;
+            height: 39px;
+            margin-bottom: 14px;
+            border-radius: 11px;
+            background: #263d61;
+            color: #75a6ff;
+            font-size: 19px;
+        }
+
+        .about-feature-card h3 {
+            margin: 0 0 8px;
+            font-size: 12px;
+        }
+
+        .about-feature-card p {
+            margin: 0;
+            color: var(--muted);
+            font-size: 11px;
+            line-height: 1.7;
+        }
+
+        /* QUALITY OBJECTIVES */
+
+        .about-quality {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px;
+        }
+
+        .about-quality-item {
+            display: flex;
+            align-items: flex-start;
+            gap: 12px;
+            padding: 17px;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: var(--surface);
+        }
+
+        .about-quality-check {
+            display: grid;
+            place-items: center;
+            width: 29px;
+            height: 29px;
+            flex-shrink: 0;
+            border-radius: 9px;
+            background: #153e3b;
+            color: #36d6a0;
+            font-weight: 800;
+        }
+
+        .about-quality-item strong {
+            display: block;
+            margin-bottom: 5px;
+            font-size: 12px;
+        }
+
+        .about-quality-item p {
+            margin: 0;
+            color: var(--muted);
+            font-size: 10px;
+            line-height: 1.7;
+        }
+
+        /* TECHNOLOGIES */
+
+        .about-tech-card {
+            padding: 23px;
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            background: var(--surface);
+        }
+
+        .about-tech-card > p {
+            margin: 0 0 17px;
+            color: var(--muted);
+            font-size: 12px;
+        }
+
+        .about-tech-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+
+        .about-tech {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 10px 14px;
+            border: 1px solid #354763;
+            border-radius: 9px;
+            background: #202e45;
+            color: #dce8fc;
+            font-size: 11px;
+            font-weight: 600;
+        }
+
+        .about-tech span {
+            color: #71a5ff;
+            font-size: 15px;
+        }
+
+        /* MISSION */
+
+        .about-mission {
+            padding: 26px;
+            border: 1px solid #354b73;
+            border-radius: 15px;
+            background: linear-gradient(110deg, #1b2d4b, #252e56);
+            text-align: center;
+        }
+
+        .about-mission-icon {
+            margin-bottom: 12px;
+            color: #77aaff;
+            font-size: 28px;
+        }
+
+        .about-mission h3 {
+            margin: 0 0 10px;
+            font-size: 17px;
+        }
+
+        .about-mission p {
+            max-width: 650px;
+            margin: auto;
+            color: #b7c7e0;
+            font-size: 12px;
+            line-height: 1.9;
+        }
+
+        /* FOOTER */
+
+        .about-footer {
+            padding: 27px 0 5px;
+            color: #7889a4;
+            text-align: center;
+            font-size: 10px;
+            line-height: 1.8;
+        }
+
+        .about-footer a {
+            color: #78a6ff;
+        }
+
+        /* RESPONSIVE */
+
+        @media (max-width: 1000px) {
+            .about-feature-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+        }
+
+        @media (max-width: 760px) {
+            .about-sidebar {
+                position: relative;
+                width: 100%;
+                padding: 17px;
+            }
+
+            .about-brand {
+                margin-bottom: 19px;
+            }
+
+            .about-nav {
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                gap: 7px;
+            }
+
+            .about-nav a {
+                justify-content: center;
+                padding: 11px 7px;
+                gap: 6px;
+                font-size: 11px;
+            }
+
+            .about-nav-icon {
+                width: auto;
+            }
+
+            .about-nav-label,
+            .about-sidebar-bottom {
+                display: none;
+            }
+
+            .about-main {
+                margin-left: 0;
+            }
+
+            .about-topbar {
+                position: relative;
+                min-height: 60px;
+                padding: 12px 17px;
+            }
+
+            .about-content {
+                padding: 23px 16px;
+            }
+
+            .about-hero {
+                padding: 27px 21px;
+            }
+
+            .about-hero-decoration {
+                right: 10px;
+                font-size: 100px;
+            }
+
+            .about-overview {
+                grid-template-columns: 1fr;
+            }
+
+            .about-support {
+                text-align: center;
+            }
+        }
+
+        @media (max-width: 480px) {
+            .about-feature-grid,
+            .about-quality {
+                grid-template-columns: 1fr;
+            }
+
+            .about-hero h1 {
+                font-size: 28px;
+            }
+
+            .about-status {
+                display: none;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .about-page *,
+            .about-page *::before,
+            .about-page *::after {
+                transition: none !important;
+            }
+        }
+    </style>
 </head>
-<body>
-    <h1>About AttendFlow</h1>
 
-    <p>
-        AttendFlow is a web-based Attendance Management System
-        developed as an academic project.
-    </p>
+<body class="about-page">
 
-    <h2>Purpose</h2>
-    <p>
-        The system helps manage student records, record attendance,
-        generate attendance reports and export records to CSV.
-    </p>
+<div class="about-layout">
 
-    <h2>Key Features</h2>
-    <ul>
-        <li>Administrator and student login</li>
-        <li>Student record management</li>
-        <li>Attendance marking</li>
-        <li>Attendance reports</li>
-        <li>CSV export</li>
-    </ul>
+    <!-- SIDEBAR -->
+    <aside class="about-sidebar">
 
-    <h2>Technology</h2>
-    <p>Python, Flask, SQLite, HTML and CSS.</p>
+        <a href="/" class="about-brand">
+            <div class="about-brand-icon">A</div>
 
-    <p><a href="/">Back to Home</a></p>
-    <p><a href="/help">Help & FAQ</a></p>
+            <div>
+                <div class="about-brand-name">
+                    Attend<span>Flow</span>
+                </div>
+                <small>MANAGEMENT PORTAL</small>
+            </div>
+        </a>
+
+        <p class="about-nav-label">WORKSPACE</p>
+
+        <nav class="about-nav">
+
+            <a href="/">
+                <span class="about-nav-icon">▦</span>
+                Dashboard
+            </a>
+
+            <a href="/help">
+                <span class="about-nav-icon">?</span>
+                Help & FAQ
+            </a>
+
+            <a href="/about" class="active" aria-current="page">
+                <span class="about-nav-icon">ⓘ</span>
+                About AttendFlow
+            </a>
+
+        </nav>
+
+        <div class="about-sidebar-bottom">
+
+            <div class="about-admin">
+                <div class="about-admin-avatar">AF</div>
+
+                <div>
+                    <strong>AttendFlow</strong>
+                    <small>Management Portal</small>
+                </div>
+            </div>
+
+            <div class="about-sidebar-note">
+                Your attendance management assistant.
+                <br>Simple. Reliable. Efficient.
+            </div>
+
+        </div>
+
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <main class="about-main">
+
+        <!-- TOPBAR -->
+        <header class="about-topbar">
+
+            <div class="about-breadcrumb">
+                Workspace <span>/</span>
+                <strong>About AttendFlow</strong>
+            </div>
+
+            <div class="about-top-right">
+                <span class="about-status">● Project Overview</span>
+                <div class="about-top-avatar">AF</div>
+            </div>
+
+        </header>
+
+        <div class="about-content">
+
+            <!-- HERO -->
+            <section class="about-hero">
+
+                <div class="about-hero-decoration">A</div>
+
+                <div class="about-hero-content">
+
+                    <span class="about-eyebrow">
+                        ABOUT OUR PROJECT
+                    </span>
+
+                    <h1>Meet AttendFlow</h1>
+
+                    <p>
+                        A smarter and more organized way to manage student
+                        attendance. AttendFlow is a web-based Attendance
+                        Management System developed as an academic project
+                        to simplify attendance tracking and student record
+                        management.
+                    </p>
+
+                </div>
+
+            </section>
+
+            <!-- OVERVIEW -->
+            <section class="about-section">
+
+                <div class="about-section-heading">
+                    <h2>Project Overview</h2>
+                    <p>Understand the purpose and vision of AttendFlow.</p>
+                </div>
+
+                <div class="about-overview">
+
+                    <div class="about-card">
+
+                        <div class="about-card-icon">▤</div>
+
+                        <h3>What is AttendFlow?</h3>
+
+                        <p>
+                            AttendFlow is a web-based attendance system
+                            designed to help administrators manage student
+                            information, record daily attendance, monitor
+                            attendance percentages and generate reports.
+                            It provides a centralized platform for
+                            maintaining attendance records efficiently.
+                        </p>
+
+                    </div>
+
+                    <div class="about-card about-purpose-card">
+
+                        <div class="about-card-icon">◎</div>
+
+                        <h3>Our Purpose</h3>
+
+                        <p>
+                            To reduce manual paperwork, simplify attendance
+                            management, improve record accuracy and make
+                            attendance information easier to access.
+                        </p>
+
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!-- FEATURES -->
+            <section class="about-section">
+
+                <div class="about-section-heading">
+                    <h2>Key Features</h2>
+                    <p>Core modules that make AttendFlow useful.</p>
+                </div>
+
+                <div class="about-feature-grid">
+
+                    <div class="about-feature-card">
+                        <div class="about-feature-icon">♙</div>
+                        <h3>Student Management</h3>
+                        <p>
+                            Add, update, view and manage student records
+                            in one place.
+                        </p>
+                    </div>
+
+                    <div class="about-feature-card">
+                        <div class="about-feature-icon">✓</div>
+                        <h3>Attendance Tracking</h3>
+                        <p>
+                            Record daily student attendance with
+                            Present and Absent status.
+                        </p>
+                    </div>
+
+                    <div class="about-feature-card">
+                        <div class="about-feature-icon">▤</div>
+                        <h3>Attendance Reports</h3>
+                        <p>
+                            View attendance records and monitor
+                            student attendance percentages.
+                        </p>
+                    </div>
+
+                    <div class="about-feature-card">
+                        <div class="about-feature-icon">⇩</div>
+                        <h3>CSV Export</h3>
+                        <p>
+                            Download attendance information
+                            for further analysis and record keeping.
+                        </p>
+                    </div>
+
+                    <div class="about-feature-card">
+                        <div class="about-feature-icon">♙</div>
+                        <h3>User Authentication</h3>
+                        <p>
+                            Provide separate access for administrator
+                            and student accounts.
+                        </p>
+                    </div>
+
+                    <div class="about-feature-card">
+                        <div class="about-feature-icon">◷</div>
+                        <h3>Time-Based Records</h3>
+                        <p>
+                            Maintain attendance records using
+                            the relevant date and time.
+                        </p>
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!-- TQM QUALITY OBJECTIVES -->
+            <section class="about-section">
+
+                <div class="about-section-heading">
+                    <h2>Quality Objectives – TQM</h2>
+                    <p>
+                        Applying Total Quality Management principles
+                        to improve system quality and user satisfaction.
+                    </p>
+                </div>
+
+                <div class="about-quality">
+
+                    <div class="about-quality-item">
+                        <div class="about-quality-check">✓</div>
+                        <div>
+                            <strong>Accuracy</strong>
+                            <p>
+                                Maintain accurate and consistent
+                                attendance information.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="about-quality-item">
+                        <div class="about-quality-check">✓</div>
+                        <div>
+                            <strong>Reliability</strong>
+                            <p>
+                                Provide dependable attendance
+                                recording and data management.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="about-quality-item">
+                        <div class="about-quality-check">✓</div>
+                        <div>
+                            <strong>Efficiency</strong>
+                            <p>
+                                Reduce manual work and simplify
+                                attendance-related tasks.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="about-quality-item">
+                        <div class="about-quality-check">✓</div>
+                        <div>
+                            <strong>User Satisfaction</strong>
+                            <p>
+                                Provide a simple and user-friendly
+                                system interface.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="about-quality-item">
+                        <div class="about-quality-check">✓</div>
+                        <div>
+                            <strong>Continuous Improvement</strong>
+                            <p>
+                                Improve system features based on
+                                testing and user feedback.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="about-quality-item">
+                        <div class="about-quality-check">✓</div>
+                        <div>
+                            <strong>Data Integrity</strong>
+                            <p>
+                                Maintain consistent student and
+                                attendance records.
+                            </p>
+                        </div>
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!-- TECHNOLOGY -->
+            <section class="about-section">
+
+                <div class="about-section-heading">
+                    <h2>Technology Stack</h2>
+                    <p>Technologies used to develop AttendFlow.</p>
+                </div>
+
+                <div class="about-tech-card">
+
+                    <p>
+                        AttendFlow uses the following technologies
+                        for its application development and data storage.
+                    </p>
+
+                    <div class="about-tech-list">
+
+                        <div class="about-tech">
+                            <span>🐍</span> Python
+                        </div>
+
+                        <div class="about-tech">
+                            <span>⚙</span> Flask
+                        </div>
+
+                        <div class="about-tech">
+                            <span>▣</span> SQLite
+                        </div>
+
+                        <div class="about-tech">
+                            <span>🌐</span> HTML
+                        </div>
+
+                        <div class="about-tech">
+                            <span>🎨</span> CSS
+                        </div>
+
+                        <div class="about-tech">
+                            <span>⚡</span> JavaScript
+                        </div>
+
+                    </div>
+
+                </div>
+
+            </section>
+
+            <!-- MISSION -->
+            <section class="about-section">
+
+                <div class="about-mission">
+
+                    <div class="about-mission-icon">✦</div>
+
+                    <h3>Our Mission</h3>
+
+                    <p>
+                        Our mission is to make attendance management
+                        simple, accurate and efficient through technology.
+                        AttendFlow aims to support better record keeping,
+                        reduce unnecessary manual effort and provide
+                        a reliable digital attendance experience.
+                    </p>
+
+                </div>
+
+            </section>
+
+            <!-- FOOTER -->
+            <footer class="about-footer">
+
+                <p>
+                    © 2026 AttendFlow Management Portal.
+                    All rights reserved.
+                </p>
+
+                <p>
+                    <a href="/">Dashboard</a>
+                    &nbsp; | &nbsp;
+                    <a href="/help">Help & FAQ</a>
+                </p>
+
+                <p>
+                    Designed with a focus on quality and user experience.
+                </p>
+
+            </footer>
+
+        </div>
+
+    </main>
+
+</div>
+
 </body>
 </html>
