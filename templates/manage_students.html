@@ -1,0 +1,42 @@
+{% extends 'base.html' %}
+{% block title %}Manage Students · AttendFlow{% endblock %}
+{% block content %}
+<h1>Manage Students</h1>
+<p class="muted">Search, update and manage student accounts.</p>
+
+<section class="panel">
+  <form method="get" action="{{ url_for('manage_students') }}">
+    <label>Search by student name or roll number
+      <input name="q" value="{{ q }}" placeholder="Enter name or roll number">
+    </label>
+    <button type="submit">Search</button>
+    <a class="btn secondary" href="{{ url_for('manage_students') }}">Clear</a>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>Student Directory ({{ students|length }})</h2>
+  <div class="tablewrap">
+    <table>
+      <tr>
+        <th>Name</th><th>Roll Number</th><th>Course</th>
+        <th>Department</th><th>Section</th><th>Account</th><th>Action</th>
+      </tr>
+      {% for s in students %}
+      <tr>
+        <td>{{ s.name }}</td>
+        <td>{{ s.roll_no }}</td>
+        <td>{{ s.course }}</td>
+        <td>{{ s.department or '—' }}</td>
+        <td>{{ s.section or 'A' }}</td>
+        <td>{{ 'Active' if s.is_active else 'Inactive' }}</td>
+        <td><a class="btn" href="{{ url_for('edit_student', student_id=s.id) }}">Edit</a></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7">No students found.</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+</section>
+<a class="btn secondary" href="{{ url_for('dashboard') }}">Back to Dashboard</a>
+{% endblock %}

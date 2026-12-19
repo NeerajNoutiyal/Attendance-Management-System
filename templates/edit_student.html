@@ -1,0 +1,49 @@
+{% extends 'base.html' %}
+{% block title %}Edit Student · AttendFlow{% endblock %}
+{% block content %}
+<h1>Edit Student</h1>
+<p class="muted">Update the student's details. Existing attendance and login password are preserved.</p>
+
+<section class="panel">
+  <form method="post">
+    <div class="grid">
+      <label>Full name
+        <input name="name" value="{{ student.name }}" required>
+      </label>
+      <label>Roll number
+        <input name="roll_no" value="{{ student.roll_no }}" required>
+      </label>
+      <label>Course / class
+        <input name="course" value="{{ student.course }}" required>
+      </label>
+      <label>Section
+        <input name="section" value="{{ student.section or 'A' }}" required>
+      </label>
+      <label>Department
+        <select name="department_id">
+          <option value="">Not assigned</option>
+          {% for d in departments %}
+          <option value="{{ d.id }}" {% if student.department_id == d.id %}selected{% endif %}>{{ d.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Semester
+        <select name="semester_id">
+          <option value="">Not assigned</option>
+          {% for sem in semesters %}
+          <option value="{{ sem.id }}" {% if student.semester_id == sem.id %}selected{% endif %}>{{ sem.course }} · {{ sem.name }} · {{ sem.academic_year }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
+
+    <label>
+      <input type="checkbox" name="is_active" {% if student.is_active %}checked{% endif %}>
+      Student account active
+    </label>
+
+    <p><button type="submit">Save Student Changes</button></p>
+  </form>
+  <a class="btn secondary" href="{{ url_for('manage_students') }}">Cancel</a>
+</section>
+{% endblock %}

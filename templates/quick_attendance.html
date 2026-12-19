@@ -1,0 +1,57 @@
+{% extends 'base.html' %}
+{% block title %}Quick Attendance · AttendFlow{% endblock %}
+{% block content %}
+<h1>Quick Attendance</h1>
+<p class="muted">Mark the complete class in one place.</p>
+
+<section class="panel">
+  <h2>{{ sess.code }} · {{ sess.subject_name }}</h2>
+  <p>
+    <strong>Session ID:</strong> {{ sess.id }} |
+    <strong>Date:</strong> {{ sess.session_date }} |
+    <strong>Section:</strong> {{ sess.section }} |
+    <strong>Course:</strong> {{ sess.course_name or 'Not specified' }}
+  </p>
+  <p class="small muted">
+    Students already saved for this session are locked and cannot be overwritten here.
+  </p>
+</section>
+
+<section class="panel">
+  {% if students %}
+  <form method="post">
+    <input type="hidden" name="session_id" value="{{ sess.id }}">
+    <div class="tablewrap">
+      <table>
+        <tr>
+          <th>#</th><th>Roll number</th><th>Student name</th><th>Attendance</th>
+        </tr>
+        {% for student in students %}
+        <tr>
+          <td>{{ loop.index }}</td>
+          <td>{{ student.roll_no }}</td>
+          <td>{{ student.name }}</td>
+          <td>
+            {% if student.id in existing %}
+              <strong>{{ existing[student.id] }}</strong>
+              <span class="small muted"> · Already saved</span>
+            {% else %}
+              <select name="status_{{ student.id }}" required>
+                <option value="Present" selected>Present</option>
+                <option value="Absent">Absent</option>
+              </select>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </table>
+    </div>
+    <p><button type="submit">Save all attendance</button></p>
+  </form>
+  {% else %}
+    <p>No active students match this session's course and section.</p>
+    <p>Check the student course and section, then try again.</p>
+  {% endif %}
+  <a class="btn secondary" href="{{ url_for('dashboard') }}">Back to dashboard</a>
+</section>
+{% endblock %}

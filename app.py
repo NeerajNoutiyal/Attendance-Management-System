@@ -234,6 +234,104 @@ def add_student():
     return redirect(url_for("dashboard"))
 
 
+
+
+@app.get("/students/manage")
+@admin_only
+def manage_students():
+    q = request.args.get("q", "").strip()
+    with connect_db() as db:
+        if q:
+            students = db.execute(
+                """SELECT s.*, d.name AS department
+                   FROM students s
+                   LEFT JOIN departments d ON d.id=s.department_id
+                   WHERE s.name LIKE ? OR s.roll_no LIKE ?
+                   ORDER BY s.name""",
+                (f"%{q}%", f"%{q}%")
+            ).fetchall()
+        else:
+            students = db.execute(
+                """SELECT s.*, d.name AS department
+                   FROM students s
+                   LEFT JOIN departments d ON d.id=s.department_id
+                   ORDER BY s.name"""
+            ).fetchall()
+    return render_template("manage_students.html", students=students, q=q)
+
+
+@app.route("/students/<int:student_id>/edit", methods=["GET", "POST"])
+@admin_only
+def edit_student(student_id):
+    with connect_db() as db:
+        student = db.execute(
+            "SELECT * FROM students WHERE id=?", (student_id,)
+        ).fetchone()
+
+        if not student:
+            flash("Student not found.", "error")
+            return redirect(url_for("manage_students"))
+
+        if request.method == "POST":
+            name = request.form.get("name", "").strip()
+            roll = request.form.get("roll_no", "").strip().upper()
+            course = request.form.get("course", "").strip()
+            section = request.form.get("section", "").strip() or "A"
+            department_id = request.form.get("department_id") or None
+            semester_id = request.form.get("semester_id") or None
+            is_active = 1 if request.form.get("is_active") == "on" else 0
+
+            if not name or not roll or not course:
+                flash("Name, roll number and course are required.", "error")
+            else:
+                old_value = (
+                    f"name={student['name']}; roll_no={student['roll_no']}; "
+                    f"course={student['course']}; section={student['section']}; "
+                    f"active={student['is_active']}"
+                )
+                try:
+                    db.execute(
+                        """UPDATE students
+                           SET name=?, roll_no=?, course=?, section=?,
+                               department_id=?, semester_id=?, is_active=?
+                           WHERE id=?""",
+                        (name, roll, course, section, department_id,
+                         semester_id, is_active, student_id)
+                    )
+                    new_value = (
+                        f"name={name}; roll_no={roll}; course={course}; "
+                        f"section={section}; active={is_active}"
+                    )
+                    audit(
+                        db, "STUDENT_UPDATED", "student",
+                        student_id, old_value, new_value
+                    )
+                    flash("Student details updated successfully.", "success")
+                    return redirect(url_for("manage_students"))
+                except sqlite3.IntegrityError:
+                    flash(
+                        "Update failed. Check duplicate roll number or "
+                        "department/semester selection.", "error"
+                    )
+
+        student = db.execute(
+            "SELECT * FROM students WHERE id=?", (student_id,)
+        ).fetchone()
+        departments = db.execute(
+            "SELECT * FROM departments ORDER BY name"
+        ).fetchall()
+        semesters = db.execute(
+            """SELECT se.*, c.name AS course
+               FROM semesters se
+               LEFT JOIN courses c ON c.id=se.course_id
+               ORDER BY se.academic_year DESC, se.name"""
+        ).fetchall()
+
+    return render_template(
+        "edit_student.html", student=student,
+        departments=departments, semesters=semesters
+    )
+
 @app.post("/students/import")
 @admin_only
 def import_students():
@@ -374,6 +472,109 @@ def mark_attendance():
             flash("Attendance already exists for this student/date. Use a correction request to change it.","error")
     return redirect(url_for("dashboard"))
 
+
+
+
+@app.route("/attendance/quick", methods=["GET", "POST"])
+@staff_only
+def quick_attendance():
+    session_id = request.values.get("session_id", type=int)
+
+    if not session_id:
+        flash("Enter a valid Attendance Session ID.", "error")
+        return redirect(url_for("dashboard"))
+
+    with connect_db() as db:
+        sess = db.execute(
+            """SELECT x.*, sub.name AS subject_name, sub.code,
+                      c.name AS course_name
+               FROM attendance_sessions x
+               JOIN subjects sub ON sub.id=x.subject_id
+               LEFT JOIN courses c ON c.id=sub.course_id
+               WHERE x.id=?""",
+            (session_id,)
+        ).fetchone()
+
+        if not sess:
+            flash("Attendance session not found.", "error")
+            return redirect(url_for("dashboard"))
+
+        if session.get("role") == "faculty":
+            staff = current_staff(db)
+            if not staff or sess["faculty_id"] != staff["id"]:
+                flash("You can mark only your own sessions.", "error")
+                return redirect(url_for("dashboard"))
+
+        students = db.execute(
+            """SELECT * FROM students
+               WHERE is_active=1
+                 AND COALESCE(section,'A')=?
+                 AND lower(replace(course,' ',''))=
+                     lower(replace(?,' ',''))
+               ORDER BY roll_no""",
+            (sess["section"] or "A", sess["course_name"] or "")
+        ).fetchall()
+
+        existing = {
+            row["student_id"]: row["status"]
+            for row in db.execute(
+                "SELECT student_id,status FROM attendance WHERE session_id=?",
+                (session_id,)
+            ).fetchall()
+        }
+
+        if request.method == "POST":
+            saved = 0
+            skipped = 0
+
+            for student in students:
+                student_id = student["id"]
+
+                # Never overwrite an attendance record already saved.
+                if student_id in existing:
+                    continue
+
+                status = request.form.get(f"status_{student_id}", "")
+
+                if status not in ("Present", "Absent"):
+                    skipped += 1
+                    continue
+
+                try:
+                    cur = db.execute(
+                        """INSERT INTO attendance
+                           (student_id,date,status,session_id,marked_by)
+                           VALUES(?,?,?,?,?)""",
+                        (
+                            student_id,
+                            sess["session_date"],
+                            status,
+                            session_id,
+                            session.get("staff_username") or ADMIN_USERNAME
+                        )
+                    )
+                    audit(
+                        db, "ATTENDANCE_MARKED", "attendance",
+                        cur.lastrowid, None, status
+                    )
+                    saved += 1
+                except sqlite3.IntegrityError:
+                    skipped += 1
+
+            flash(
+                f"Saved {saved} records. Skipped {skipped} invalid rows.",
+                "success" if saved else "error"
+            )
+            return redirect(
+                url_for("quick_attendance", session_id=session_id)
+            )
+
+    return render_template(
+        "quick_attendance.html",
+        sess=sess,
+        students=students,
+        existing=existing
+    )
 
 @app.post("/corrections/request/<int:attendance_id>")
 @login_required("student")
