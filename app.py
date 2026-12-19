@@ -1,634 +1,505 @@
+"""AttendFlow - integrated TQM attendance management application.
 
+Roles: admin, faculty, student, hod, management.
+SQLite migrations are additive; existing core tables are retained.
+"""
 import csv
+import io
 import os
 import secrets
 import sqlite3
-from datetime import date
+from datetime import date, datetime, timedelta
 from functools import wraps
-from io import StringIO
 from pathlib import Path
 
-from flask import (
-    Flask, Response, flash, redirect, render_template, request, session, url_for
-)
+from flask import (Flask, Response, flash, redirect, render_template, request,
+                   session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
-
-# --------------------------------------------------
-# 1. APPLICATION CONFIGURATION
-# --------------------------------------------------
-
-# Initialize the Flask application.
+BASE_DIR = Path(__file__).resolve().parent
+DB_PATH = Path(os.environ.get("ATTENDFLOW_DB", BASE_DIR / "attendance.db"))
 app = Flask(__name__)
-
-# Load the secret key from the environment to protect session data.
-app.secret_key = os.environ.get("FLASK_SECRET_KEY")
-
-# Configure session-cookie security options.
-app.config.update(
-    SESSION_COOKIE_SECURE=True,
-    SESSION_COOKIE_HTTPONLY=True,
-    SESSION_COOKIE_SAMESITE="Lax",
-)
-
-# Load administrator credentials from environment variables.
-# The password must be stored as a secure hash, not plain text.
-ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME")
-ADMIN_PASSWORD_HASH = os.environ.get("ADMIN_PASSWORD_HASH")
-
-# Stop startup if the secret key has not been configured.
-if not app.secret_key:
-    raise RuntimeError(
-        "FLASK_SECRET_KEY is missing. Configure it in your environment."
-    )
-
-# Store the SQLite database beside this Python file.
-DB_PATH = Path(__file__).with_name("attendance.db")
+app.secret_key = os.environ.get("FLASK_SECRET_KEY") or "local-development-key-change-before-deploy"
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+                  SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "0") == "1",
+                  MAX_CONTENT_LENGTH=2 * 1024 * 1024)
+ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin")
+ADMIN_PASSWORD_HASH = os.environ.get("ADMIN_PASSWORD_HASH", "")
+ROLES = {"admin", "faculty", "student", "hod", "management"}
 
 
-# --------------------------------------------------
-# 2. DATABASE CONNECTION AND INITIALIZATION
-# --------------------------------------------------
-
-def get_db():
-    """Create and configure a connection to the SQLite database."""
-    connection = sqlite3.connect(DB_PATH)
-
-    # Return rows that can be accessed by column name.
-    connection.row_factory = sqlite3.Row
-
-    # Enable foreign-key validation for this connection.
-    connection.execute("PRAGMA foreign_keys = ON")
-
-    return connection
+def connect_db():
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH, timeout=20)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA journal_mode=WAL")
+    return conn
 
 
 def initialize_db():
-    """Create the required database tables if they do not exist."""
-    with get_db() as db:
-
-        # Store each student's basic information.
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS students (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                roll_no TEXT NOT NULL UNIQUE,
-                course TEXT NOT NULL
-            )
+    with connect_db() as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS departments(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+        CREATE TABLE IF NOT EXISTS courses(id INTEGER PRIMARY KEY, department_id INTEGER REFERENCES departments(id), name TEXT NOT NULL, UNIQUE(department_id,name));
+        CREATE TABLE IF NOT EXISTS semesters(id INTEGER PRIMARY KEY, course_id INTEGER REFERENCES courses(id), name TEXT NOT NULL, academic_year TEXT NOT NULL, UNIQUE(course_id,name,academic_year));
+        CREATE TABLE IF NOT EXISTS students(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, roll_no TEXT NOT NULL UNIQUE, course TEXT NOT NULL, is_active INTEGER NOT NULL DEFAULT 1, department_id INTEGER REFERENCES departments(id), semester_id INTEGER REFERENCES semesters(id), section TEXT DEFAULT 'A', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS student_accounts(student_id INTEGER PRIMARY KEY REFERENCES students(id) ON DELETE CASCADE, password_hash TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS staff_accounts(id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('faculty','hod','management')), department_id INTEGER REFERENCES departments(id), is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS subjects(id INTEGER PRIMARY KEY, course_id INTEGER REFERENCES courses(id), semester_id INTEGER REFERENCES semesters(id), code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, credits INTEGER NOT NULL DEFAULT 3);
+        CREATE TABLE IF NOT EXISTS faculty_subjects(id INTEGER PRIMARY KEY, faculty_id INTEGER NOT NULL REFERENCES staff_accounts(id), subject_id INTEGER NOT NULL REFERENCES subjects(id), section TEXT NOT NULL DEFAULT 'A', UNIQUE(faculty_id,subject_id,section));
+        CREATE TABLE IF NOT EXISTS attendance_sessions(id INTEGER PRIMARY KEY, subject_id INTEGER NOT NULL REFERENCES subjects(id), faculty_id INTEGER NOT NULL REFERENCES staff_accounts(id), session_date TEXT NOT NULL, start_time TEXT, section TEXT NOT NULL DEFAULT 'A', topic TEXT, status TEXT NOT NULL DEFAULT 'Open', created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(subject_id,faculty_id,session_date,start_time));
+        CREATE TABLE IF NOT EXISTS attendance(id INTEGER PRIMARY KEY AUTOINCREMENT, student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE, date TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('Present','Absent')), session_id INTEGER REFERENCES attendance_sessions(id), marked_by TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(student_id,date,session_id));
+        CREATE TABLE IF NOT EXISTS correction_requests(id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL REFERENCES students(id), attendance_id INTEGER NOT NULL REFERENCES attendance(id), requested_status TEXT NOT NULL CHECK(requested_status IN ('Present','Absent')), reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'Pending' CHECK(status IN ('Pending','Approved','Rejected')), reviewed_by TEXT, review_note TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP, reviewed_at TEXT);
+        CREATE TABLE IF NOT EXISTS audit_logs(id INTEGER PRIMARY KEY, actor_role TEXT NOT NULL, actor_id TEXT NOT NULL, action TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id INTEGER, old_value TEXT, new_value TEXT, reason TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS fmea_records(id INTEGER PRIMARY KEY, process_name TEXT NOT NULL, failure_mode TEXT NOT NULL, effect TEXT NOT NULL, severity INTEGER NOT NULL CHECK(severity BETWEEN 1 AND 10), occurrence INTEGER NOT NULL CHECK(occurrence BETWEEN 1 AND 10), detection INTEGER NOT NULL CHECK(detection BETWEEN 1 AND 10), action_plan TEXT NOT NULL, owner TEXT, status TEXT DEFAULT 'Open', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS pdca_actions(id INTEGER PRIMARY KEY, title TEXT NOT NULL, plan TEXT NOT NULL, do_action TEXT NOT NULL, check_result TEXT, act_improvement TEXT, owner TEXT, due_date TEXT, status TEXT DEFAULT 'Plan', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS quality_records(id INTEGER PRIMARY KEY, tool_type TEXT NOT NULL CHECK(tool_type IN ('VOC','CTQ','SIPOC','Fishbone','Poka-Yoke')), title TEXT NOT NULL, details TEXT NOT NULL, owner TEXT, status TEXT DEFAULT 'Open', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
         """)
-
-        # Store daily attendance and prevent duplicate records
-        # for the same student on the same date.
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS attendance (
+        # Additive compatibility migrations for the uploaded Phase 1 schema.
+        def add_column(table, column, definition):
+            names = {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}
+            if column not in names:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        add_column("students", "is_active", "INTEGER NOT NULL DEFAULT 1")
+        add_column("students", "department_id", "INTEGER REFERENCES departments(id)")
+        add_column("students", "semester_id", "INTEGER REFERENCES semesters(id)")
+        add_column("students", "section", "TEXT DEFAULT 'A'")
+        add_column("students", "created_at", "TEXT")
+        add_column("staff_accounts", "department_id", "INTEGER REFERENCES departments(id)")
+        add_column("attendance", "session_id", "INTEGER REFERENCES attendance_sessions(id)")
+        add_column("attendance", "marked_by", "TEXT")
+        add_column("attendance", "created_at", "TEXT")
+        add_column("attendance_sessions", "section", "TEXT NOT NULL DEFAULT 'A'")
+        # Migrate the earlier Phase 1 unique(student_id,date) rule to
+        # session-aware uniqueness. Preserve IDs and rows so correction history
+        # continues to point to the same attendance records.
+        legacy_daily_unique = False
+        for index in db.execute("PRAGMA index_list(attendance)").fetchall():
+            if index["unique"]:
+                cols = [r["name"] for r in db.execute(f"PRAGMA index_info('{index['name']}')").fetchall()]
+                if cols == ["student_id", "date"]:
+                    legacy_daily_unique = True
+                    break
+        if legacy_daily_unique:
+            db.execute("PRAGMA foreign_keys=OFF")
+            db.execute("BEGIN")
+            db.execute("""CREATE TABLE attendance_new (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                student_id INTEGER NOT NULL,
+                student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
                 date TEXT NOT NULL,
-                status TEXT NOT NULL CHECK(status IN ('Present', 'Absent')),
-                UNIQUE(student_id, date),
-                FOREIGN KEY(student_id) REFERENCES students(id) ON DELETE CASCADE
-            )
-        """)
+                status TEXT NOT NULL CHECK(status IN ('Present','Absent')),
+                session_id INTEGER REFERENCES attendance_sessions(id),
+                marked_by TEXT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(student_id,date,session_id)
+            )""")
+            db.execute("INSERT INTO attendance_new(id,student_id,date,status,session_id,marked_by,created_at) SELECT id,student_id,date,status,session_id,marked_by,created_at FROM attendance")
+            db.execute("DROP TABLE attendance")
+            db.execute("ALTER TABLE attendance_new RENAME TO attendance")
+            db.commit()
+            db.execute("PRAGMA foreign_keys=ON")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_attendance_date ON attendance(date)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_attendance_student ON attendance(student_id)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_corrections_status ON correction_requests(status)")
 
-        # Store student password hashes separately from student details.
-        db.execute("""
-            CREATE TABLE IF NOT EXISTS student_accounts (
-                student_id INTEGER PRIMARY KEY,
-                password_hash TEXT NOT NULL,
-                FOREIGN KEY(student_id) REFERENCES students(id) ON DELETE CASCADE
-            )
-        """)
 
-
-# Ensure the required tables exist before serving requests.
 initialize_db()
 
 
-# --------------------------------------------------
-# 3. ROLE-BASED ACCESS CONTROL
-# --------------------------------------------------
-
-def admin_required(view_function):
-    """Restrict a route to authenticated administrators."""
-    @wraps(view_function)
-    def wrapped_view(*args, **kwargs):
-
-        # Check the role stored in the authenticated session.
-        if session.get("role") != "admin":
-
-            # Redirect logged-in students to their own report.
-            if session.get("role") == "student":
-                return redirect(url_for("student_report"))
-
-            # Unauthenticated users must log in.
-            return redirect(url_for("login"))
-
-        return view_function(*args, **kwargs)
-
-    return wrapped_view
+def audit(db, action, entity, entity_id=None, old=None, new=None, reason=None):
+    actor = str(session.get("staff_username") or session.get("student_id") or ADMIN_USERNAME or "system")
+    db.execute("INSERT INTO audit_logs(actor_role,actor_id,action,entity_type,entity_id,old_value,new_value,reason) VALUES(?,?,?,?,?,?,?,?)",
+               (session.get("role", "system"), actor, action, entity, entity_id, old, new, reason))
 
 
-def student_required(view_function):
-    """Restrict a route to authenticated students."""
-    @wraps(view_function)
-    def wrapped_view(*args, **kwargs):
+def login_required(*roles):
+    def decorator(fn):
+        @wraps(fn)
+        def wrapped(*args, **kwargs):
+            if session.get("role") not in roles:
+                flash("Please sign in with an authorized account.", "error")
+                return redirect(url_for("login"))
+            return fn(*args, **kwargs)
+        return wrapped
+    return decorator
 
-        # Prevent users without a student session from accessing the route.
-        if session.get("role") != "student":
-            return redirect(url_for("login"))
-
-        return view_function(*args, **kwargs)
-
-    return wrapped_view
+admin_only = login_required("admin")
+staff_only = login_required("admin", "faculty")
+reviewer = login_required("admin", "hod")
 
 
-# --------------------------------------------------
-# 4. LOGIN AND AUTHENTICATION
-# --------------------------------------------------
+def current_staff(db):
+    return db.execute("SELECT * FROM staff_accounts WHERE username=? AND is_active=1", (session.get("staff_username"),)).fetchone()
+
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
-    """Authenticate administrators, teachers, and students."""
-
-    # Send already-authenticated users to their relevant page.
-    if session.get("role") == "admin":
-        return redirect(url_for("index"))
-
-    if session.get("role") == "student":
-        return redirect(url_for("student_report"))
-
+    if session.get("role") in ROLES:
+        return redirect(url_for("dashboard"))
     if request.method == "POST":
-
-        # Read the submitted login details.
-        role = request.form.get("role", "admin").strip().lower()
-        user_id = request.form.get("user_id", "").strip()
+        role = request.form.get("role", "admin").lower().strip()
+        username = request.form.get("user_id", "").strip()
         password = request.form.get("password", "")
-
-        if role in ("admin", "teacher"):
-
-            # Admin and Teacher share one dashboard and the same credentials.
-            if not ADMIN_USERNAME or not ADMIN_PASSWORD_HASH:
-                flash(
-                    "Admin login is not configured. Contact the administrator.",
-                    "error"
-                )
-                return render_template("login.html"), 503
-
-            # Compare the submitted password against the configured hash.
-            if (
-                user_id == ADMIN_USERNAME
-                and check_password_hash(ADMIN_PASSWORD_HASH, password)
-            ):
-                # Clear previous session values before setting the admin role.
-                session.clear()
-                session["role"] = "admin"
-                session["admin_logged_in"] = True
-
-                return redirect(url_for("index"))
-
+        ok = False
+        if role == "admin" and username == ADMIN_USERNAME and ADMIN_PASSWORD_HASH:
+            try:
+                ok = check_password_hash(ADMIN_PASSWORD_HASH, password)
+            except (ValueError, TypeError):
+                ok = False
+        elif role in {"faculty", "hod", "management"}:
+            with connect_db() as db:
+                user = db.execute("SELECT * FROM staff_accounts WHERE username=? AND role=? AND is_active=1", (username, role)).fetchone()
+            ok = bool(user and check_password_hash(user["password_hash"], password))
         elif role == "student":
-
-            # Find the student account using the registered roll number.
-            with get_db() as db:
-                student = db.execute(
-                    "SELECT s.id, a.password_hash FROM students s "
-                    "JOIN student_accounts a ON a.student_id = s.id "
-                    "WHERE s.roll_no = ?",
-                    (user_id,)
-                ).fetchone()
-
-            # Verify the password hash before creating a student session.
-            if (
-                student
-                and check_password_hash(student["password_hash"], password)
-            ):
-                session.clear()
-                session["role"] = "student"
-                session["student_id"] = student["id"]
-
-                return redirect(url_for("student_report"))
-
-        # Use a general error message for invalid login details.
-        flash("Invalid ID or password.", "error")
-
-    # Display the login page for GET requests or failed logins.
+            with connect_db() as db:
+                user = db.execute("SELECT s.id,a.password_hash FROM students s JOIN student_accounts a ON a.student_id=s.id WHERE s.roll_no=? AND s.is_active=1", (username,)).fetchone()
+            ok = bool(user and check_password_hash(user["password_hash"], password))
+        if ok:
+            session.clear(); session["role"] = role
+            if role == "student": session["student_id"] = user["id"]
+            elif role != "admin": session["staff_username"] = username
+            else: session["admin_logged_in"] = True
+            return redirect(url_for("dashboard"))
+        flash("Invalid ID, role or password.", "error")
     return render_template("login.html")
 
 
-@app.route("/logout", methods=["POST"])
+@app.post("/logout")
 def logout():
-    """Clear the current session and return to the login page."""
-
-    # Remove the current user's session data.
-    session.clear()
-
-    flash("You have been logged out.", "success")
+    session.clear(); flash("You have signed out.", "success")
     return redirect(url_for("login"))
 
 
-# --------------------------------------------------
-# 5. ADMIN DASHBOARD AND ATTENDANCE OVERVIEW
-# --------------------------------------------------
-
 @app.route("/")
-@admin_required
-def index():
-    """Display students, attendance records, and daily statistics."""
-
-    # Read optional date and search filters from the URL.
-    today = date.today().isoformat()
-    selected_date = request.args.get("date", "").strip()
-    search = request.args.get("search", "").strip()
-
-    with get_db() as db:
-
-        # Retrieve student details and indicate whether each has an account.
-        students = db.execute("""
-            SELECT s.*, CASE WHEN a.student_id IS NULL THEN 0 ELSE 1 END AS has_account
-            FROM students s LEFT JOIN student_accounts a ON a.student_id = s.id
-            ORDER BY s.name
-        """).fetchall()
-
-        # Build the attendance query using parameterized SQL.
-        # Optional filters are added only when the user supplies them.
-        query = """
-            SELECT a.date, a.status, s.name, s.roll_no
-            FROM attendance a JOIN students s ON s.id = a.student_id
-            WHERE 1=1
-        """
-        params = []
-
-        if selected_date:
-            query += " AND a.date = ?"
-            params.append(selected_date)
-
-        if search:
-            query += " AND (s.name LIKE ? OR s.roll_no LIKE ?)"
-            params.extend([f"%{search}%", f"%{search}%"])
-
-        # Show the most recent records first and limit the displayed results.
-        query += " ORDER BY a.date DESC, s.name LIMIT 100"
-        records = db.execute(query, params).fetchall()
-
-        # Calculate the daily counts shown on the dashboard.
-        total_students = db.execute(
-            "SELECT COUNT(*) FROM students"
-        ).fetchone()[0]
-
-        present_today = db.execute(
-            "SELECT COUNT(*) FROM attendance WHERE date = ? AND status = 'Present'",
-            (today,)
-        ).fetchone()[0]
-
-        absent_today = db.execute(
-            "SELECT COUNT(*) FROM attendance WHERE date = ? AND status = 'Absent'",
-            (today,)
-        ).fetchone()[0]
-
-    # Calculate today's attendance rate, avoiding division by zero.
-    attendance_rate = (
-        round(present_today / total_students * 100, 2)
-        if total_students else 0
-    )
-
-    # Pass dashboard data to the HTML template.
-    return render_template(
-        "index.html",
-        students=students,
-        records=records,
-        total_students=total_students,
-        present_today=present_today,
-        absent_today=absent_today,
-        attendance_rate=attendance_rate,
-        selected_date=selected_date,
-        search=search
-    )
-
-
-# --------------------------------------------------
-# 6. ADD A STUDENT AND CREATE A LOGIN ACCOUNT
-# --------------------------------------------------
-
-@app.route("/add_student", methods=["POST"])
-@admin_required
-def add_student():
-    """Create a student record and its associated login account."""
-
-    # Read and trim the student details submitted through the form.
-    name = request.form.get("name", "").strip()
-    roll_no = request.form.get("roll_no", "").strip()
-    course = request.form.get("course", "").strip()
-    password = request.form.get("student_password", "").strip()
-
-    # Reject submissions missing required student information.
-    if not name or not roll_no or not course:
-        flash("Please fill in all student fields.", "error")
-        return redirect(url_for("index"))
-
-    # Generate a temporary password when none is supplied.
-    # The existing application displays this password once after creation.
-    temporary_password = None
-
-    if not password:
-        temporary_password = secrets.token_urlsafe(9)
-        password = temporary_password
-
-    try:
-        with get_db() as db:
-
-            # Insert the student and retrieve the newly created database ID.
-            cursor = db.execute(
-                "INSERT INTO students (name, roll_no, course) VALUES (?, ?, ?)",
-                (name, roll_no, course)
-            )
-            student_id = cursor.lastrowid
-
-            # Store only a password hash, never the plain-text password.
-            db.execute(
-                "INSERT INTO student_accounts (student_id, password_hash) VALUES (?, ?)",
-                (student_id, generate_password_hash(password))
-            )
-
-        # Inform the administrator about the new account.
-        if temporary_password:
-            flash(
-                f"Student added. Student ID: {roll_no}. Temporary password (save it now): "
-                f"{temporary_password}",
-                "success"
-            )
-        else:
-            flash(
-                f"Student added and login created for {roll_no}.",
-                "success"
-            )
-
-    # A unique roll number is enforced by the database.
-    except sqlite3.IntegrityError:
-        flash("That roll number already exists.", "error")
-
-    return redirect(url_for("index"))
-
-
-# --------------------------------------------------
-# 7. EDIT STUDENT DETAILS
-# --------------------------------------------------
-
-@app.route("/edit_student/<int:student_id>", methods=["POST"])
-@admin_required
-def edit_student(student_id):
-    """Update an existing student's name, roll number, and course."""
-
-    # Read the updated values from the submitted form.
-    name = request.form.get("name", "").strip()
-    roll_no = request.form.get("roll_no", "").strip()
-    course = request.form.get("course", "").strip()
-
-    # Require all student fields before updating the database.
-    if not name or not roll_no or not course:
-        flash("All student fields are required.", "error")
-        return redirect(url_for("index"))
-
-    try:
-        with get_db() as db:
-
-            # Update only the student identified by the supplied database ID.
-            cursor = db.execute(
-                "UPDATE students SET name = ?, roll_no = ?, course = ? WHERE id = ?",
-                (name, roll_no, course, student_id)
-            )
-
-            # Report whether a matching student was found.
-            if cursor.rowcount == 0:
-                flash("Student not found.", "error")
-            else:
-                flash("Student details updated successfully!", "success")
-
-    # Prevent assigning a roll number already used by another student.
-    except sqlite3.IntegrityError:
-        flash("That roll number is already assigned to another student.", "error")
-
-    return redirect(url_for("index"))
-
-
-# --------------------------------------------------
-# 8. DELETE A STUDENT
-# --------------------------------------------------
-
-@app.route("/delete_student/<int:student_id>", methods=["POST"])
-@admin_required
-def delete_student(student_id):
-    """Delete a student and the student's attendance records."""
-
-    with get_db() as db:
-
-        # Delete related attendance entries before deleting the student.
-        db.execute(
-            "DELETE FROM attendance WHERE student_id = ?",
-            (student_id,)
-        )
-
-        cursor = db.execute(
-            "DELETE FROM students WHERE id = ?",
-            (student_id,)
-        )
-
-    # Show a suitable message depending on whether the student existed.
-    flash(
-        "Student and their attendance records deleted."
-        if cursor.rowcount else "Student not found.",
-        "success" if cursor.rowcount else "error"
-    )
-
-    return redirect(url_for("index"))
-
-
-# --------------------------------------------------
-# 9. MARK OR UPDATE DAILY ATTENDANCE
-# --------------------------------------------------
-
-@app.route("/mark_attendance", methods=["POST"])
-@admin_required
-def mark_attendance():
-    """Record a student's Present or Absent status for today."""
-
-    # Read the student ID and attendance status from the form.
-    student_id = request.form.get("student_id", type=int)
-    status = request.form.get("status", "")
-
-    # Validate the submitted ID and allowed attendance values.
-    if not student_id or status not in ("Present", "Absent"):
-        flash("Invalid attendance details.", "error")
-        return redirect(url_for("index"))
-
-    with get_db() as db:
-
-        # Confirm that the selected student exists.
-        student = db.execute(
-            "SELECT id FROM students WHERE id = ?",
-            (student_id,)
-        ).fetchone()
-
-        if student is None:
-            flash("Student not found.", "error")
-            return redirect(url_for("index"))
-
-        # Insert today's attendance.
-        # If a record already exists for this student and date,
-        # update its status instead of creating a duplicate row.
-        db.execute("""
-            INSERT INTO attendance (student_id, date, status) VALUES (?, ?, ?)
-            ON CONFLICT(student_id, date) DO UPDATE SET status = excluded.status
-        """, (student_id, date.today().isoformat(), status))
-
-    flash(f"Attendance marked: {status}.", "success")
-    return redirect(url_for("index"))
-
-
-# --------------------------------------------------
-# 10. STUDENT ATTENDANCE REPORT
-# --------------------------------------------------
-
-@app.route("/student_report")
-def student_report():
-    """Display an individual attendance report to an authorized user."""
-
-    role = session.get("role")
-
-    # Only authenticated administrators and students may view reports.
-    if role not in ("admin", "student"):
-        return redirect(url_for("login"))
-
-    # Set default report values in case no student has been selected.
-    report = []
-    student = None
-    total_days = present_days = absent_days = 0
-    attendance_percentage = 0
-
-    with get_db() as db:
-
+@login_required(*ROLES)
+def dashboard():
+    role = session["role"]
+    with connect_db() as db:
         if role == "student":
+            student = db.execute("SELECT * FROM students WHERE id=?", (session["student_id"],)).fetchone()
+            rows = db.execute("SELECT a.*,sub.name AS subject_name,sub.code FROM attendance a LEFT JOIN attendance_sessions x ON x.id=a.session_id LEFT JOIN subjects sub ON sub.id=x.subject_id WHERE a.student_id=? ORDER BY a.date DESC,a.id DESC", (session["student_id"],)).fetchall()
+            total = len(rows); present = sum(r["status"] == "Present" for r in rows)
+            pct = round(100*present/total, 1) if total else 0
+            pending = db.execute("SELECT COUNT(*) FROM correction_requests WHERE student_id=? AND status='Pending'", (session["student_id"],)).fetchone()[0]
+            return render_template("student.html", student=student, rows=rows, total=total, present=present, pct=pct, pending=pending)
+        if role in ("hod", "management"):
+            counts = {
+                "students": db.execute("SELECT COUNT(*) FROM students WHERE is_active=1").fetchone()[0],
+                "faculty": db.execute("SELECT COUNT(*) FROM staff_accounts WHERE role='faculty' AND is_active=1").fetchone()[0],
+                "sessions": db.execute("SELECT COUNT(*) FROM attendance_sessions").fetchone()[0],
+                "pending": db.execute("SELECT COUNT(*) FROM correction_requests WHERE status='Pending'").fetchone()[0],
+                "attendance": db.execute("SELECT COUNT(*) FROM attendance").fetchone()[0],
+                "audit": db.execute("SELECT COUNT(*) FROM audit_logs").fetchone()[0],
+            }
+            dept = db.execute("SELECT d.name,COUNT(s.id) AS students FROM departments d LEFT JOIN students s ON s.department_id=d.id AND s.is_active=1 GROUP BY d.id ORDER BY d.name").fetchall()
+            shortages = db.execute("""SELECT s.id,s.name,s.roll_no,COUNT(a.id) total,SUM(CASE WHEN a.status='Present' THEN 1 ELSE 0 END) present FROM students s LEFT JOIN attendance a ON a.student_id=s.id WHERE s.is_active=1 GROUP BY s.id HAVING COUNT(a.id)>0 AND (100.0*SUM(CASE WHEN a.status='Present' THEN 1 ELSE 0 END)/COUNT(a.id))<75 ORDER BY (1.0*SUM(CASE WHEN a.status='Present' THEN 1 ELSE 0 END)/COUNT(a.id))""").fetchall()
+            return render_template("management.html", counts=counts, departments=dept, shortages=shortages)
+        staff = current_staff(db) if role == "faculty" else None
+        students = db.execute("SELECT s.*,d.name AS department FROM students s LEFT JOIN departments d ON d.id=s.department_id WHERE s.is_active=1 ORDER BY s.name").fetchall()
+        departments = db.execute("SELECT * FROM departments ORDER BY name").fetchall()
+        courses = db.execute("SELECT c.*,d.name AS department FROM courses c LEFT JOIN departments d ON d.id=c.department_id ORDER BY c.name").fetchall()
+        semesters = db.execute("SELECT se.*,c.name AS course FROM semesters se LEFT JOIN courses c ON c.id=se.course_id ORDER BY se.academic_year DESC,se.name").fetchall()
+        subjects = db.execute("SELECT sub.*,c.name AS course,se.name AS semester FROM subjects sub LEFT JOIN courses c ON c.id=sub.course_id LEFT JOIN semesters se ON se.id=sub.semester_id ORDER BY sub.code").fetchall()
+        faculty = db.execute("SELECT * FROM staff_accounts WHERE role='faculty' AND is_active=1 ORDER BY username").fetchall()
+        allocations = db.execute("SELECT fs.id,st.username,sub.code,sub.name,fs.section FROM faculty_subjects fs JOIN staff_accounts st ON st.id=fs.faculty_id JOIN subjects sub ON sub.id=fs.subject_id ORDER BY st.username,sub.code").fetchall()
+        if role == "faculty":
+            assignments = db.execute("SELECT fs.*,sub.name,sub.code,sub.id AS subject_id FROM faculty_subjects fs JOIN subjects sub ON sub.id=fs.subject_id JOIN staff_accounts st ON st.id=fs.faculty_id WHERE st.username=? ORDER BY sub.code", (session["staff_username"],)).fetchall()
+        else: assignments = []
+        recent = db.execute("SELECT a.*,s.name,s.roll_no FROM attendance a JOIN students s ON s.id=a.student_id ORDER BY a.date DESC,a.id DESC LIMIT 30").fetchall()
+        pending = db.execute("SELECT COUNT(*) FROM correction_requests WHERE status='Pending'").fetchone()[0]
+        total = len(students); today = date.today().isoformat()
+        p = db.execute("SELECT COUNT(*) FROM attendance WHERE date=? AND status='Present'", (today,)).fetchone()[0]
+        a = db.execute("SELECT COUNT(*) FROM attendance WHERE date=? AND status='Absent'", (today,)).fetchone()[0]
+        staff_users = db.execute("SELECT username,role,is_active FROM staff_accounts ORDER BY role,username").fetchall() if role == "admin" else []
+    return render_template("dashboard.html", role=role, staff=staff, students=students, departments=departments, courses=courses, semesters=semesters, subjects=subjects, faculty=faculty, allocations=allocations, assignments=assignments, recent=recent, pending=pending, total=total, present=p, absent=a, attendance_rate=round(100*p/total,1) if total else 0, staff_users=staff_users, now_date=date.today().isoformat())
 
-            # A student can view only the account linked to their session.
-            # Do not trust a student ID supplied in the URL.
-            student = db.execute(
-                "SELECT id, name, roll_no, course FROM students WHERE id = ?",
-                (session.get("student_id"),)
-            ).fetchone()
 
-            students = [student] if student else []
+@app.post("/students/add")
+@admin_only
+def add_student():
+    name=request.form.get("name","").strip(); roll=request.form.get("roll_no","").strip().upper(); course=request.form.get("course","").strip(); password=request.form.get("password","").strip()
+    if not all((name,roll,course)):
+        flash("Name, roll number and course are required.","error"); return redirect(url_for("dashboard"))
+    if password and len(password) < 8:
+        flash("Student password must contain at least 8 characters.","error"); return redirect(url_for("dashboard"))
+    password = password or secrets.token_urlsafe(8)
+    try:
+        with connect_db() as db:
+            cur=db.execute("INSERT INTO students(name,roll_no,course,department_id,semester_id,section) VALUES(?,?,?,?,?,?)",(name,roll,course,request.form.get("department_id") or None,request.form.get("semester_id") or None,request.form.get("section","A").strip() or "A"))
+            db.execute("INSERT INTO student_accounts(student_id,password_hash) VALUES(?,?)",(cur.lastrowid,generate_password_hash(password)))
+            audit(db,"STUDENT_CREATED","student",cur.lastrowid,None,roll)
+        flash(f"Student {roll} added. Initial password: {password}","success")
+    except sqlite3.IntegrityError as exc: flash("Student could not be added. Check duplicate roll number and selected academic records.","error")
+    return redirect(url_for("dashboard"))
 
+
+@app.post("/students/import")
+@admin_only
+def import_students():
+    upload=request.files.get("file")
+    if not upload or not upload.filename.lower().endswith(".csv"):
+        flash("Choose a CSV file. Required columns: name,roll_no,course,password.","error"); return redirect(url_for("dashboard"))
+    try:
+        stream=io.StringIO(upload.stream.read().decode("utf-8-sig")); reader=csv.DictReader(stream)
+        required={"name","roll_no","course","password"}
+        if not reader.fieldnames or not required.issubset({h.strip().lower() for h in reader.fieldnames}): raise ValueError("Missing required CSV columns.")
+        count=0; skipped=0
+        with connect_db() as db:
+            for row in reader:
+                row={k.strip().lower(): (v or "").strip() for k,v in row.items() if k}
+                if not all(row.get(k) for k in required): skipped+=1; continue
+                try:
+                    cur=db.execute("INSERT INTO students(name,roll_no,course,section) VALUES(?,?,?,?)",(row["name"],row["roll_no"].upper(),row["course"],row.get("section") or "A"))
+                    temp=row.get("password", "")
+                    if len(temp) < 8:
+                        db.execute("DELETE FROM students WHERE id=?", (cur.lastrowid,)); skipped+=1; continue
+                    db.execute("INSERT INTO student_accounts(student_id,password_hash) VALUES(?,?)",(cur.lastrowid,generate_password_hash(temp)))
+                    audit(db,"STUDENT_IMPORTED","student",cur.lastrowid,None,row["roll_no"]); count+=1
+                except sqlite3.IntegrityError: skipped+=1
+        flash(f"Imported {count} students; skipped {skipped} invalid, duplicate or weak-password rows.","success" if count else "error")
+    except (UnicodeDecodeError,ValueError) as exc: flash(str(exc),"error")
+    return redirect(url_for("dashboard"))
+
+
+@app.post("/staff/add")
+@admin_only
+def add_staff():
+    username=request.form.get("username","").strip(); password=request.form.get("password",""); role=request.form.get("role",""); dept=request.form.get("department_id") or None
+    if not username or len(password)<8 or role not in ("faculty","hod","management"):
+        flash("Provide a username, password of at least 8 characters and valid role.","error"); return redirect(url_for("dashboard"))
+    try:
+        with connect_db() as db:
+            cur=db.execute("INSERT INTO staff_accounts(username,password_hash,role,department_id) VALUES(?,?,?,?)",(username,generate_password_hash(password),role,dept)); audit(db,"STAFF_CREATED","staff",cur.lastrowid,None,role)
+        flash(f"{role.title()} account created for {username}.","success")
+    except sqlite3.IntegrityError: flash("That username already exists.","error")
+    return redirect(url_for("dashboard"))
+
+
+@app.post("/academic/department")
+@admin_only
+def add_department():
+    name=request.form.get("name","").strip()
+    if name:
+        try:
+            with connect_db() as db: cur=db.execute("INSERT INTO departments(name) VALUES(?)",(name,)); audit(db,"DEPARTMENT_CREATED","department",cur.lastrowid,None,name)
+            flash("Department added.","success")
+        except sqlite3.IntegrityError: flash("Department already exists.","error")
+    return redirect(url_for("dashboard"))
+
+
+@app.post("/academic/course")
+@admin_only
+def add_course():
+    try:
+        with connect_db() as db: db.execute("INSERT INTO courses(department_id,name) VALUES(?,?)",(request.form.get("department_id") or None,request.form.get("name","").strip()))
+        flash("Course added.","success")
+    except sqlite3.IntegrityError: flash("Course could not be added.","error")
+    return redirect(url_for("dashboard"))
+
+
+@app.post("/academic/semester")
+@admin_only
+def add_semester():
+    try:
+        with connect_db() as db: db.execute("INSERT INTO semesters(course_id,name,academic_year) VALUES(?,?,?)",(request.form.get("course_id"),request.form.get("name","").strip(),request.form.get("academic_year","").strip()))
+        flash("Semester added.","success")
+    except sqlite3.IntegrityError: flash("Semester could not be added.","error")
+    return redirect(url_for("dashboard"))
+
+
+@app.post("/academic/subject")
+@admin_only
+def add_subject():
+    try:
+        with connect_db() as db: db.execute("INSERT INTO subjects(course_id,semester_id,code,name,credits) VALUES(?,?,?,?,?)",(request.form.get("course_id") or None,request.form.get("semester_id") or None,request.form.get("code","").strip().upper(),request.form.get("name","").strip(),request.form.get("credits",3,type=int)))
+        flash("Subject added.","success")
+    except sqlite3.IntegrityError: flash("Subject code must be unique; check the selected course and semester.","error")
+    return redirect(url_for("dashboard"))
+
+
+@app.post("/academic/allocate")
+@admin_only
+def allocate_faculty():
+    try:
+        with connect_db() as db: db.execute("INSERT INTO faculty_subjects(faculty_id,subject_id,section) VALUES(?,?,?)",(request.form.get("faculty_id"),request.form.get("subject_id"),request.form.get("section","A").strip() or "A"))
+        flash("Faculty subject allocation saved.","success")
+    except sqlite3.IntegrityError: flash("Allocation already exists or selected records are invalid.","error")
+    return redirect(url_for("dashboard"))
+
+
+@app.post("/attendance/session")
+@staff_only
+def create_session():
+    subject_id=request.form.get("subject_id",type=int); session_date=request.form.get("session_date") or date.today().isoformat(); start=request.form.get("start_time","").strip(); topic=request.form.get("topic","").strip()
+    with connect_db() as db:
+        staff=current_staff(db) if session.get("role")=="faculty" else None
+        if session.get("role")=="faculty":
+            assigned=db.execute("SELECT section FROM faculty_subjects WHERE faculty_id=? AND subject_id=? AND section=?",(staff["id"],subject_id,request.form.get("section","A").strip() or "A")).fetchone() if staff else None
+            if not assigned: flash("You are not allocated to this subject and section.","error"); return redirect(url_for("dashboard"))
+            faculty_id=staff["id"]
+        else: faculty_id=request.form.get("faculty_id",type=int) or 0
+        allocation=db.execute("SELECT 1 FROM faculty_subjects WHERE faculty_id=? AND subject_id=? AND section=?",(faculty_id,subject_id,request.form.get("section","A").strip() or "A")).fetchone()
+        if not allocation:
+            flash("Allocate this faculty member to the selected subject and section first.","error"); return redirect(url_for("dashboard"))
+        try:
+            cur=db.execute("INSERT INTO attendance_sessions(subject_id,faculty_id,session_date,start_time,section,topic) VALUES(?,?,?,?,?,?)",(subject_id,faculty_id,session_date,start,request.form.get("section","A").strip() or "A",topic)); audit(db,"SESSION_CREATED","attendance_session",cur.lastrowid,None,session_date)
+            flash(f"Attendance session #{cur.lastrowid} created. Use its ID to mark attendance.","success")
+        except sqlite3.IntegrityError: flash("A session already exists for this subject, faculty and time.","error")
+    return redirect(url_for("dashboard"))
+
+
+@app.post("/attendance/mark")
+@staff_only
+def mark_attendance():
+    session_id=request.form.get("session_id",type=int); student_id=request.form.get("student_id",type=int); status=request.form.get("status","")
+    if not session_id or not student_id or status not in ("Present","Absent"):
+        flash("Select a valid session, student and status.","error"); return redirect(url_for("dashboard"))
+    with connect_db() as db:
+        sess=db.execute("SELECT * FROM attendance_sessions WHERE id=?",(session_id,)).fetchone()
+        student=db.execute("SELECT * FROM students WHERE id=? AND is_active=1",(student_id,)).fetchone()
+        if not sess or not student: flash("Session or student not found.","error"); return redirect(url_for("dashboard"))
+        if (student["section"] or "A") != (sess["section"] or "A"): flash("This student is not in the session section.","error"); return redirect(url_for("dashboard"))
+        subject=db.execute("SELECT sub.course_id,c.name AS course_name FROM subjects sub LEFT JOIN courses c ON c.id=sub.course_id WHERE sub.id=?",(sess["subject_id"],)).fetchone()
+        if subject and subject["course_name"] and student["course"].strip().lower()!=subject["course_name"].strip().lower():
+            flash("This student is not enrolled in the session course.","error"); return redirect(url_for("dashboard"))
+        if session.get("role")=="faculty":
+            staff=current_staff(db)
+            if not staff or sess["faculty_id"]!=staff["id"]: flash("You can mark only your own sessions.","error"); return redirect(url_for("dashboard"))
+        try:
+            cur=db.execute("INSERT INTO attendance(student_id,date,status,session_id,marked_by) VALUES(?,?,?,?,?)",(student_id,sess["session_date"],status,session_id,session.get("staff_username") or ADMIN_USERNAME))
+            audit(db,"ATTENDANCE_MARKED","attendance",cur.lastrowid,None,status)
+            flash("Attendance saved.","success")
+        except sqlite3.IntegrityError:
+            flash("Attendance already exists for this student/date. Use a correction request to change it.","error")
+    return redirect(url_for("dashboard"))
+
+
+@app.post("/corrections/request/<int:attendance_id>")
+@login_required("student")
+def request_correction(attendance_id):
+    status=request.form.get("requested_status",""); reason=request.form.get("reason","").strip()
+    if status not in ("Present","Absent") or len(reason)<5:
+        flash("Choose a status and enter a reason of at least 5 characters.","error"); return redirect(url_for("dashboard"))
+    with connect_db() as db:
+        row=db.execute("SELECT * FROM attendance WHERE id=? AND student_id=?",(attendance_id,session["student_id"])).fetchone()
+        if not row: flash("Attendance record not found.","error"); return redirect(url_for("dashboard"))
+        if row["status"]==status: flash("Requested status is already recorded.","error"); return redirect(url_for("dashboard"))
+        pending=db.execute("SELECT id FROM correction_requests WHERE attendance_id=? AND status='Pending'",(attendance_id,)).fetchone()
+        if pending: flash("A correction is already pending for this entry.","error")
         else:
-
-            # Administrators can select from the available student records.
-            students = db.execute(
-                "SELECT id, name, roll_no, course FROM students ORDER BY name"
-            ).fetchall()
-
-            # Allow an administrator to locate a report by roll number.
-            roll_no = request.args.get("roll_no", "").strip()
-
-            if roll_no:
-                student = db.execute(
-                    "SELECT id, name, roll_no, course FROM students WHERE roll_no = ?",
-                    (roll_no,)
-                ).fetchone()
-
-        # Retrieve and summarize attendance for the selected student.
-        if student:
-            report = db.execute(
-                "SELECT date, status FROM attendance WHERE student_id = ? ORDER BY date DESC",
-                (student["id"],)
-            ).fetchall()
-
-            total_days = len(report)
-            present_days = sum(
-                1 for row in report if row["status"] == "Present"
-            )
-            absent_days = sum(
-                1 for row in report if row["status"] == "Absent"
-            )
-
-            # Calculate the percentage only when records are available.
-            if total_days:
-                attendance_percentage = round(
-                    present_days / total_days * 100, 2
-                )
-
-    # Send the report and its summary statistics to the template.
-    return render_template(
-        "student_report.html",
-        students=students,
-        student=student,
-        report=report,
-        total_days=total_days,
-        present_days=present_days,
-        absent_days=absent_days,
-        attendance_percentage=attendance_percentage
-    )
+            cur=db.execute("INSERT INTO correction_requests(student_id,attendance_id,requested_status,reason) VALUES(?,?,?,?)",(session["student_id"],attendance_id,status,reason)); audit(db,"CORRECTION_REQUESTED","correction",cur.lastrowid,row["status"],status,reason); flash("Correction request submitted.","success")
+    return redirect(url_for("dashboard"))
 
 
-# --------------------------------------------------
-# 11. EXPORT ATTENDANCE REPORT TO CSV
-# --------------------------------------------------
-
-@app.route("/export_attendance")
-@admin_required
-def export_attendance():
-    """Export attendance records as a downloadable CSV file."""
-
-    # Create an in-memory text buffer instead of a temporary file.
-    output = StringIO()
-    writer = csv.writer(output)
-
-    # Write the column headings first.
-    writer.writerow(["Date", "Student Name", "Roll Number", "Course", "Status"])
-
-    with get_db() as db:
-
-        # Retrieve attendance records together with student information.
-        records = db.execute("""
-            SELECT a.date, s.name, s.roll_no, s.course, a.status
-            FROM attendance a JOIN students s ON s.id = a.student_id
-            ORDER BY a.date DESC, s.name
-        """).fetchall()
-
-        # Write each attendance record as a CSV row.
-        for record in records:
-            writer.writerow([
-                record["date"],
-                record["name"],
-                record["roll_no"],
-                record["course"],
-                record["status"]
-            ])
-
-    # Add a UTF-8 BOM to help spreadsheet programs recognize text encoding.
-    # Return the CSV as a file attachment in the HTTP response.
-    return Response(
-        "\ufeff" + output.getvalue(),
-        mimetype="text/csv",
-        headers={
-            "Content-Disposition": "attachment; filename=attendance_report.csv"
-        }
-    )
+@app.route("/corrections")
+@reviewer
+def corrections():
+    with connect_db() as db:
+        items=db.execute("SELECT cr.*,s.name,s.roll_no,a.date,a.status AS current_status FROM correction_requests cr JOIN students s ON s.id=cr.student_id JOIN attendance a ON a.id=cr.attendance_id ORDER BY CASE cr.status WHEN 'Pending' THEN 0 ELSE 1 END,cr.created_at DESC").fetchall()
+    return render_template("corrections.html", items=items)
 
 
-# --------------------------------------------------
-# 12. APPLICATION ENTRY POINT
-# --------------------------------------------------
+@app.post("/corrections/<int:req_id>/review")
+@reviewer
+def review_correction(req_id):
+    decision=request.form.get("decision",""); note=request.form.get("note","").strip()
+    if decision not in ("Approved","Rejected"): flash("Invalid decision.","error"); return redirect(url_for("corrections"))
+    with connect_db() as db:
+        item=db.execute("SELECT * FROM correction_requests WHERE id=? AND status='Pending'",(req_id,)).fetchone()
+        if not item: flash("Request is no longer pending.","error"); return redirect(url_for("corrections"))
+        old=db.execute("SELECT status FROM attendance WHERE id=?",(item["attendance_id"],)).fetchone()
+        if decision=="Approved": db.execute("UPDATE attendance SET status=? WHERE id=?",(item["requested_status"],item["attendance_id"]))
+        reviewer_name=session.get("staff_username") or ADMIN_USERNAME
+        db.execute("UPDATE correction_requests SET status=?,reviewed_by=?,review_note=?,reviewed_at=CURRENT_TIMESTAMP WHERE id=?",(decision,reviewer_name,note,req_id))
+        audit(db,"CORRECTION_"+decision.upper(),"correction",req_id,old["status"] if old else None,item["requested_status"] if decision=="Approved" else (old["status"] if old else None),note or item["reason"])
+    flash("Correction decision saved.","success"); return redirect(url_for("corrections"))
 
-# Display the Help and FAQ page.
-@app.route("/help")
-def help_page():
-    return render_template("help.html")
+
+@app.route("/reports")
+@login_required("admin","hod","management")
+def reports():
+    with connect_db() as db:
+        overall=db.execute("SELECT COUNT(*) total,SUM(status='Present') present,SUM(status='Absent') absent FROM attendance").fetchone()
+        total=overall["total"] or 0; present=overall["present"] or 0
+        rate=round(100*present/total,2) if total else 0
+        daily=db.execute("SELECT date,COUNT(*) total,SUM(status='Present') present,SUM(status='Absent') absent FROM attendance GROUP BY date ORDER BY date DESC LIMIT 30").fetchall()
+        shortages=db.execute("SELECT s.name,s.roll_no,COUNT(a.id) total,SUM(a.status='Present') present,ROUND(100.0*SUM(a.status='Present')/COUNT(a.id),1) pct FROM students s JOIN attendance a ON a.student_id=s.id WHERE s.is_active=1 GROUP BY s.id HAVING COUNT(a.id)>0 AND pct<75 ORDER BY pct").fetchall()
+        audit_rows=db.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 50").fetchall() if session["role"] in ("admin","management") else []
+        fmea=db.execute("SELECT *,severity*occurrence*detection AS rpn FROM fmea_records ORDER BY rpn DESC").fetchall()
+        pareto=db.execute("SELECT action,COUNT(*) AS frequency FROM audit_logs GROUP BY action ORDER BY frequency DESC LIMIT 10").fetchall()
+        pdca=db.execute("SELECT * FROM pdca_actions ORDER BY id DESC").fetchall()
+        quality=db.execute("SELECT * FROM quality_records ORDER BY id DESC").fetchall()
+    return render_template("reports.html",total=total,present=present,rate=rate,daily=daily,shortages=shortages,audit_rows=audit_rows,fmea=fmea,pdca=pdca,quality=quality,pareto=pareto)
 
 
-# Display information about the AttendFlow project.
-@app.route("/about")
-def about_page():
-    return render_template("about.html")
+@app.post("/tqm/fmea")
+@admin_only
+def add_fmea():
+    vals=[request.form.get(k,"").strip() for k in ("process_name","failure_mode","effect","action_plan")]
+    sev=request.form.get("severity",type=int); occ=request.form.get("occurrence",type=int); det=request.form.get("detection",type=int)
+    if not all(vals) or any(v not in range(1,11) for v in (sev,occ,det)):
+        flash("Complete all FMEA fields and use ratings from 1 to 10.","error"); return redirect(url_for("reports"))
+    with connect_db() as db:
+        cur=db.execute("INSERT INTO fmea_records(process_name,failure_mode,effect,severity,occurrence,detection,action_plan,owner) VALUES(?,?,?,?,?,?,?,?)",(*vals[:3],sev,occ,det,vals[3],request.form.get("owner",""))); audit(db,"FMEA_CREATED","fmea",cur.lastrowid)
+    flash("FMEA risk record saved.","success"); return redirect(url_for("reports"))
+
+
+@app.post("/tqm/pdca")
+@admin_only
+def add_pdca():
+    title=request.form.get("title","").strip(); plan=request.form.get("plan","").strip(); do=request.form.get("do_action","").strip()
+    if not title or not plan or not do: flash("Title, Plan and Do fields are required.","error"); return redirect(url_for("reports"))
+    with connect_db() as db:
+        cur=db.execute("INSERT INTO pdca_actions(title,plan,do_action,owner,due_date) VALUES(?,?,?,?,?)",(title,plan,do,request.form.get("owner",""),request.form.get("due_date") or None)); audit(db,"PDCA_CREATED","pdca",cur.lastrowid)
+    flash("PDCA action saved.","success"); return redirect(url_for("reports"))
+
+
+@app.post("/tqm/pdca/<int:action_id>")
+@admin_only
+def update_pdca(action_id):
+    with connect_db() as db:
+        db.execute("UPDATE pdca_actions SET check_result=?,act_improvement=?,status=? WHERE id=?",(request.form.get("check_result",""),request.form.get("act_improvement",""),request.form.get("status","Check"),action_id)); audit(db,"PDCA_UPDATED","pdca",action_id)
+    flash("PDCA cycle updated.","success"); return redirect(url_for("reports"))
+
+
+@app.post("/tqm/quality")
+@admin_only
+def add_quality_record():
+    tool=request.form.get("tool_type",""); title=request.form.get("title","").strip(); details=request.form.get("details","").strip()
+    if tool not in ("VOC","CTQ","SIPOC","Fishbone","Poka-Yoke") or not title or not details:
+        flash("Choose a TQM tool and provide a title and details.","error"); return redirect(url_for("reports"))
+    with connect_db() as db:
+        cur=db.execute("INSERT INTO quality_records(tool_type,title,details,owner) VALUES(?,?,?,?)",(tool,title,details,request.form.get("owner","")))
+        audit(db,"TQM_RECORD_CREATED",tool,cur.lastrowid)
+    flash(f"{tool} record saved.","success"); return redirect(url_for("reports"))
+
+
+@app.get("/export.csv")
+@login_required("admin","hod","management")
+def export_csv():
+    output=io.StringIO(); writer=csv.writer(output); writer.writerow(["Date","Student","Roll No","Course","Subject","Status","Marked By"])
+    with connect_db() as db:
+        rows=db.execute("SELECT a.date,s.name,s.roll_no,s.course,COALESCE(sub.code,'Daily'),a.status,a.marked_by FROM attendance a JOIN students s ON s.id=a.student_id LEFT JOIN attendance_sessions x ON x.id=a.session_id LEFT JOIN subjects sub ON sub.id=x.subject_id ORDER BY a.date DESC,s.name").fetchall()
+        writer.writerows([tuple(r) for r in rows])
+    return Response("\ufeff"+output.getvalue(),mimetype="text/csv",headers={"Content-Disposition":"attachment; filename=attendflow-attendance.csv"})
+
+
+@app.get("/audit")
+@login_required("admin","management")
+def audit_page():
+    with connect_db() as db: rows=db.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 250").fetchall()
+    return render_template("audit.html",rows=rows)
+
+
+@app.get("/help")
+def help_page(): return render_template("help.html")
+@app.get("/about")
+def about_page(): return render_template("about.html")
+
+
+@app.get("/health")
+def health(): return {"status":"ok","application":"AttendFlow"}
 
 if __name__ == "__main__":
-    # Start the Flask development server when this file runs directly.
-    # Debug mode remains disabled, as in the original application.
-    app.run(host="0.0.0.0", port=5000, debug=False)
+    app.run(host="0.0.0.0",port=int(os.environ.get("PORT",5000)),debug=False)

@@ -9,6 +9,7 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
 <body>
+{% if session.get("role") == "admin" %}<div style="padding:12px 4%;"><a href="{{ url_for('correction_requests') }}">Review correction requests</a><form method="post" action="{{ url_for('create_staff') }}" style="display:inline-flex;gap:8px;flex-wrap:wrap;margin-left:18px;"><input name="username" placeholder="Staff username" required><input name="password" type="password" minlength="8" placeholder="Temporary password" required><select name="role"><option value="faculty">Faculty</option><option value="hod">HOD</option><option value="management">Management</option></select><button type="submit">Create staff account</button></form></div>{% endif %}
 <div class="app-shell">
   <aside class="sidebar" id="sidebar">
     <a class="brand" href="{{ url_for('index') }}">
@@ -171,7 +172,7 @@
         <button class="button button-primary" id="showAddStudent">＋ Add student</button>
       </div>
 
-      <form class="add-student-form" id="addStudentForm" method="post" action="{{ url_for('add_student') }}" hidden>
+      {% if session.get("role") == "admin" %}<form class="add-student-form" id="addStudentForm" method="post" action="{{ url_for('add_student') }}" hidden>
         <h3>Add a student</h3>
         <div class="form-grid">
           <label>Full name<input name="name" required placeholder="Student name"></label>
@@ -184,6 +185,7 @@
           <button class="button button-ghost" type="button" id="cancelAddStudent">Cancel</button>
         </div>
       </form>
+{% endif %}
 
       <label class="directory-search">⌕ <input id="studentSearch" type="search" placeholder="Filter student directory..."></label>
 
@@ -211,15 +213,15 @@
                 <details class="manage-details">
                   <summary>Manage</summary>
                   <div class="manage-pop">
-                    <form method="post" action="{{ url_for('edit_student', student_id=student['id']) }}">
+                    {% if session.get("role") == "admin" %}<form method="post" action="{{ url_for('edit_student', student_id=student['id']) }}">
                       <label>Name<input name="name" required value="{{ student['name'] }}"></label>
                       <label>Roll no.<input name="roll_no" required value="{{ student['roll_no'] }}"></label>
                       <label>Course<input name="course" required value="{{ student['course'] }}"></label>
                       <button class="button button-primary" type="submit">Update</button>
                     </form>
-                    <form method="post" action="{{ url_for('delete_student', student_id=student['id']) }}" onsubmit="return confirm('Delete this student and their attendance records? This cannot be undone.');">
+                    <form method="post" action="{{ url_for('delete_student', student_id=student['id']) }}" onsubmit="return confirm('Deactivate this student? Attendance history will be preserved.');">
                       <button class="button button-danger" type="submit">Delete student</button>
-                    </form>
+                    </form>{% endif %}
                   </div>
                 </details>
               </td>
@@ -326,15 +328,28 @@
     document.getElementById('sidebar').classList.toggle('sidebar-open');
   });
 
-  document.getElementById('showAddStudent').addEventListener('click', () => {
-    const form = document.getElementById('addStudentForm');
-    form.hidden = !form.hidden;
-    if (!form.hidden) form.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  });
+  const showAddStudent = document.getElementById('showAddStudent');
+const addStudentForm = document.getElementById('addStudentForm');
+const cancelAddStudent = document.getElementById('cancelAddStudent');
 
-  document.getElementById('cancelAddStudent').addEventListener('click', () => {
-    document.getElementById('addStudentForm').hidden = true;
-  });
+if (showAddStudent && addStudentForm) {
+    showAddStudent.addEventListener('click', () => {
+        addStudentForm.hidden = !addStudentForm.hidden;
+
+        if (!addStudentForm.hidden) {
+            addStudentForm.scrollIntoView({
+                behavior: 'smooth',
+                block: 'center'
+            });
+        }
+    });
+}
+
+if (cancelAddStudent && addStudentForm) {
+    cancelAddStudent.addEventListener('click', () => {
+        addStudentForm.hidden = true;
+    });
+}
 
   document.getElementById('studentSearch').addEventListener('input', event => {
     const query = event.target.value.toLowerCase();

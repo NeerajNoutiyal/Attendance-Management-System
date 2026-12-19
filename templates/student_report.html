@@ -148,6 +148,13 @@
                                         {{ 'badge-present' if record['status'] == 'Present' else 'badge-absent' }}">
                                         {{ record['status'] }}
                                     </span>
+                                    {% if session.get("role") == "student" %}
+                                    <form method="post" action="{{ url_for('request_correction', attendance_id=record['id']) }}" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+                                      <select name="requested_status" required><option value="">Request change</option><option value="Present">Present</option><option value="Absent">Absent</option></select>
+                                      <input name="reason" minlength="5" placeholder="Reason (min 5 characters)" required>
+                                      <button type="submit">Request correction</button>
+                                    </form>
+                                    {% endif %}
                                 </td>
                             </tr>
                             {% endfor %}
