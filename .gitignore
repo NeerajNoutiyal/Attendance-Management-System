@@ -8,3 +8,15 @@ venv/
 *.sqlite3
 *.bak
 .pytest_cache/
+cat >> .gitignore <<'EOF'
+
+# SQLite runtime files
+*.db-shm
+*.db-wal
+
+# Local update backups
+backup_before_quick_attendance/
+backup_before_student_management/
+update_quick_attendance.py
+update_student_management.py
+EOF
