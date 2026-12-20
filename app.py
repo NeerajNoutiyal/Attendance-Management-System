@@ -71,6 +71,38 @@ def initialize_db():
         add_column("attendance", "marked_by", "TEXT")
         add_column("attendance", "created_at", "TEXT")
         add_column("attendance_sessions", "section", "TEXT NOT NULL DEFAULT 'A'")
+        add_column("correction_requests", "original_status", "TEXT")
+        add_column("correction_requests", "final_status", "TEXT")
+
+        # Preserve original status from the request audit record where possible.
+        db.execute("""
+            UPDATE correction_requests
+            SET original_status = COALESCE(
+                (SELECT old_value FROM audit_logs
+                 WHERE entity_type='correction'
+                   AND entity_id=correction_requests.id
+                   AND action='CORRECTION_REQUESTED'
+                 ORDER BY id ASC LIMIT 1),
+                (SELECT status FROM attendance
+                 WHERE id=correction_requests.attendance_id)
+            )
+            WHERE original_status IS NULL
+        """)
+
+        # Backfill the final status for previously reviewed requests.
+        db.execute("""
+            UPDATE correction_requests
+            SET final_status = CASE
+                WHEN status='Approved' THEN requested_status
+                WHEN status='Rejected' THEN COALESCE(
+                    original_status,
+                    (SELECT status FROM attendance
+                     WHERE id=correction_requests.attendance_id)
+                )
+                ELSE NULL
+            END
+            WHERE final_status IS NULL AND status IN ('Approved','Rejected')
+        """)
         # Migrate the earlier Phase 1 unique(student_id,date) rule to
         # session-aware uniqueness. Preserve IDs and rows so correction history
         # continues to point to the same attendance records.
@@ -632,7 +664,7 @@ def request_correction(attendance_id):
         pending=db.execute("SELECT id FROM correction_requests WHERE attendance_id=? AND status='Pending'",(attendance_id,)).fetchone()
         if pending: flash("A correction is already pending for this entry.","error")
         else:
-            cur=db.execute("INSERT INTO correction_requests(student_id,attendance_id,requested_status,reason) VALUES(?,?,?,?)",(session["student_id"],attendance_id,status,reason)); audit(db,"CORRECTION_REQUESTED","correction",cur.lastrowid,row["status"],status,reason); flash("Correction request submitted.","success")
+            cur=db.execute("INSERT INTO correction_requests(student_id,attendance_id,requested_status,reason,original_status) VALUES(?,?,?,?,?)",(session["student_id"],attendance_id,status,reason,row["status"])); audit(db,"CORRECTION_REQUESTED","correction",cur.lastrowid,row["status"],status,reason); flash("Correction request submitted.","success")
     return redirect(url_for("dashboard"))
 
 
@@ -647,18 +679,76 @@ def corrections():
 @app.post("/corrections/<int:req_id>/review")
 @reviewer
 def review_correction(req_id):
-    decision=request.form.get("decision",""); note=request.form.get("note","").strip()
-    if decision not in ("Approved","Rejected"): flash("Invalid decision.","error"); return redirect(url_for("corrections"))
-    with connect_db() as db:
-        item=db.execute("SELECT * FROM correction_requests WHERE id=? AND status='Pending'",(req_id,)).fetchone()
-        if not item: flash("Request is no longer pending.","error"); return redirect(url_for("corrections"))
-        old=db.execute("SELECT status FROM attendance WHERE id=?",(item["attendance_id"],)).fetchone()
-        if decision=="Approved": db.execute("UPDATE attendance SET status=? WHERE id=?",(item["requested_status"],item["attendance_id"]))
-        reviewer_name=session.get("staff_username") or ADMIN_USERNAME
-        db.execute("UPDATE correction_requests SET status=?,reviewed_by=?,review_note=?,reviewed_at=CURRENT_TIMESTAMP WHERE id=?",(decision,reviewer_name,note,req_id))
-        audit(db,"CORRECTION_"+decision.upper(),"correction",req_id,old["status"] if old else None,item["requested_status"] if decision=="Approved" else (old["status"] if old else None),note or item["reason"])
-    flash("Correction decision saved.","success"); return redirect(url_for("corrections"))
+    decision = request.form.get("decision", "")
+    note = request.form.get("note", "").strip()
 
+    if decision not in ("Approved", "Rejected"):
+        flash("Invalid decision.", "error")
+        return redirect(url_for("corrections"))
+
+    with connect_db() as db:
+        item = db.execute(
+            "SELECT * FROM correction_requests WHERE id=? AND status='Pending'",
+            (req_id,)
+        ).fetchone()
+
+        if not item:
+            flash("Request is no longer pending.", "error")
+            return redirect(url_for("corrections"))
+
+        attendance_row = db.execute(
+            "SELECT status FROM attendance WHERE id=?",
+            (item["attendance_id"],)
+        ).fetchone()
+
+        if not attendance_row:
+            flash("Attendance record not found.", "error")
+            return redirect(url_for("corrections"))
+
+        original_status = item["original_status"] or attendance_row["status"]
+
+        if decision == "Approved":
+            final_status = item["requested_status"]
+            db.execute(
+                "UPDATE attendance SET status=? WHERE id=?",
+                (final_status, item["attendance_id"])
+            )
+        else:
+            # Rejection leaves the attendance record unchanged.
+            final_status = attendance_row["status"]
+
+        reviewer_name = session.get("staff_username") or ADMIN_USERNAME
+
+        db.execute("""
+            UPDATE correction_requests
+            SET status=?,
+                original_status=?,
+                final_status=?,
+                reviewed_by=?,
+                review_note=?,
+                reviewed_at=CURRENT_TIMESTAMP
+            WHERE id=?
+        """, (
+            decision,
+            original_status,
+            final_status,
+            reviewer_name,
+            note,
+            req_id
+        ))
+
+        audit(
+            db,
+            "CORRECTION_" + decision.upper(),
+            "correction",
+            req_id,
+            original_status,
+            final_status,
+            note or item["reason"]
+        )
+
+    flash("Correction decision saved.", "success")
+    return redirect(url_for("corrections"))
 
 @app.route("/reports")
 @login_required("admin","hod","management")

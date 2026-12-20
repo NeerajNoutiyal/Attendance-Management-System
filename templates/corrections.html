@@ -1,1 +1,72 @@
-{% extends 'base.html' %}{% block title %}Correction review · AttendFlow{% endblock %}{% block content %}<h1>Attendance correction review</h1><p class="muted">Only Admin and HOD can approve or reject student correction requests.</p><section class="panel"><div class="tablewrap"><table><tr><th>Student</th><th>Roll</th><th>Date</th><th>Current</th><th>Requested</th><th>Reason</th><th>Status / Decision</th></tr>{% for r in items %}<tr><td>{{ r.name }}</td><td>{{ r.roll_no }}</td><td>{{ r.date }}</td><td>{{ r.current_status }}</td><td>{{ r.requested_status }}</td><td>{{ r.reason }}</td><td>{% if r.status=='Pending' %}<form method="post" action="{{ url_for('review_correction',req_id=r.id) }}"><input name="note" placeholder="Review note (optional)"><button name="decision" value="Approved">Approve</button> <button class="secondary" name="decision" value="Rejected">Reject</button></form>{% else %}<span class="pill">{{ r.status }}</span><div class="small">{{ r.reviewed_by or '' }}</div>{% endif %}</td></tr>{% else %}<tr><td colspan="7">No correction requests.</td></tr>{% endfor %}</table></div></section>{% endblock %}
+{% extends 'base.html' %}
+{% block title %}Correction History · AttendFlow{% endblock %}
+{% block content %}
+<h1>Attendance Correction History</h1>
+<p class="muted">
+    Review student requests and maintain a traceable record of the original
+    attendance, requested change, final decision and reviewer.
+</p>
+
+<section class="panel">
+    <div class="tablewrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Student</th>
+                    <th>Roll No.</th>
+                    <th>Date</th>
+                    <th>Original</th>
+                    <th>Requested</th>
+                    <th>Final</th>
+                    <th>Student Reason</th>
+                    <th>Decision</th>
+                    <th>Reviewer</th>
+                    <th>Review Note</th>
+                    <th>Requested At</th>
+                    <th>Reviewed At</th>
+                </tr>
+            </thead>
+            <tbody>
+            {% for r in items %}
+                <tr>
+                    <td>{{ r.name }}</td>
+                    <td>{{ r.roll_no }}</td>
+                    <td>{{ r.date }}</td>
+                    <td>{{ r.original_status or r.current_status or '—' }}</td>
+                    <td>{{ r.requested_status }}</td>
+                    <td>{{ r.final_status or 'Pending' }}</td>
+                    <td>{{ r.reason }}</td>
+                    <td>
+                        {% if r.status == 'Pending' %}
+                            <span class="pill">Pending</span>
+                            <form method="post"
+                                  action="{{ url_for('review_correction', req_id=r.id) }}">
+                                <input name="note"
+                                       placeholder="Review note (optional)">
+                                <button name="decision" value="Approved">
+                                    Approve
+                                </button>
+                                <button class="secondary"
+                                        name="decision" value="Rejected">
+                                    Reject
+                                </button>
+                            </form>
+                        {% else %}
+                            <span class="pill">{{ r.status }}</span>
+                        {% endif %}
+                    </td>
+                    <td>{{ r.reviewed_by or '—' }}</td>
+                    <td>{{ r.review_note or '—' }}</td>
+                    <td>{{ r.created_at or '—' }}</td>
+                    <td>{{ r.reviewed_at or '—' }}</td>
+                </tr>
+            {% else %}
+                <tr>
+                    <td colspan="12">No correction requests found.</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}
