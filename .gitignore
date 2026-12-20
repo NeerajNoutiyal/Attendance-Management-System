@@ -3,20 +3,20 @@ __pycache__/
 .venv/
 venv/
 .env
+
+# SQLite databases and runtime files
 *.db
+*.db-shm
+*.db-wal
 *.sqlite
 *.sqlite3
 *.bak
-.pytest_cache/
-cat >> .gitignore <<'EOF'
 
-# SQLite runtime files
-*.db-shm
-*.db-wal
+# Python test cache
+.pytest_cache/
 
 # Local update backups
 backup_before_quick_attendance/
 backup_before_student_management/
 update_quick_attendance.py
 update_student_management.py
-EOF

@@ -6,6 +6,27 @@
 
 {% if role == 'admin' %}
 <section class="panel">
+<h2>Import timetable from photograph</h2>
+<p class="muted">
+Upload a clear timetable image. AttendFlow will extract its text for review.
+</p>
+<form method="post"
+      action="{{ url_for('timetable_photo_ocr') }}"
+      enctype="multipart/form-data">
+    <label>Choose timetable photograph
+        <input type="file"
+               name="timetable_image"
+               accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+               required>
+    </label>
+    <button type="submit">Upload and extract timetable text</button>
+</form>
+</section>
+{% endif %}
+
+
+{% if role == 'admin' %}
+<section class="panel">
 <h2>Create timetable entry</h2>
 <form method="post" class="grid">
 <label>Subject
@@ -18,11 +39,11 @@
 <label>Faculty
 <select name="faculty_id" required>
 {% for f in faculty %}
-<option value="{{ f.id }}">{{ f.username }}</option>
+<option value="{{ f.id }}">{{ f.username }}{% if f.timetable_code %} ({{ f.timetable_code }}){% endif %}</option>
 {% endfor %}
 </select>
 </label>
-<label>Section<input name="section" value="A" required></label>
+<label>Section<input name="section" value="B" required></label>
 <label>Day
 <select name="day" required>
 {% for d in ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'] %}

@@ -1,0 +1,53 @@
+{% extends 'base.html' %}
+{% block title %}Edit Timetable Before Import · AttendFlow{% endblock %}
+{% block content %}
+<h1>Review and Import Timetable</h1>
+<p class="muted">The schedule below is transcribed from your supplied college timetable. Check every row before importing.</p>
+
+<section class="panel">
+<h2>Section B · Room 5210 · 2026–27</h2>
+<p class="muted">Tea break (11:00–11:20) and lunch break (13:20–14:00) are excluded.</p>
+<form method="post" action="{{ url_for('import_confirmed_timetable') }}">
+<div class="tablewrap">
+<table>
+<thead>
+<tr><th>Day</th><th>Time</th><th>Subject</th><th>Faculty</th><th>Room</th></tr>
+</thead>
+<tbody>
+{% for r in rows %}
+<tr>
+<td>
+<input type="hidden" name="day" value="{{ r.day }}">
+<strong>{{ r.day }}</strong>
+</td>
+<td>
+<input type="hidden" name="start_time" value="{{ r.start_time }}">
+<input type="hidden" name="end_time" value="{{ r.end_time }}">
+{{ r.start_time }} – {{ r.end_time }}
+</td>
+<td>
+<select name="subject_id" required>
+{% for s in subjects %}
+<option value="{{ s.id }}" {% if s.id == r.subject_id %}selected{% endif %}>{{ s.code }} — {{ s.name }}</option>
+{% endfor %}
+</select>
+</td>
+<td>
+<select name="faculty_id" required>
+{% for f in faculty %}
+<option value="{{ f.id }}" {% if f.id == r.faculty_id %}selected{% endif %}>{{ f.timetable_code or f.username }} ({{ f.username }})</option>
+{% endfor %}
+</select>
+</td>
+<td><input name="room" value="{{ r.room }}" required></td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+<p><strong>{{ rows|length }} timetable periods ready for review.</strong></p>
+<button type="submit" onclick="return confirm('Import all reviewed timetable periods into AttendFlow?')">Import All Entries</button>
+<a href="{{ url_for('timetable_page') }}">Cancel</a>
+</form>
+</section>
+{% endblock %}

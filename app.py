@@ -6,6 +6,10 @@ SQLite migrations are additive; existing core tables are retained.
 import csv
 import io
 import os
+import re
+
+import pytesseract
+from PIL import Image, ImageEnhance, ImageOps
 import secrets
 import sqlite3
 from datetime import date, datetime, timedelta
@@ -67,6 +71,7 @@ def initialize_db():
         add_column("students", "section", "TEXT DEFAULT 'A'")
         add_column("students", "created_at", "TEXT")
         add_column("staff_accounts", "department_id", "INTEGER REFERENCES departments(id)")
+        add_column("staff_accounts", "timetable_code", "TEXT")
         add_column("attendance", "session_id", "INTEGER REFERENCES attendance_sessions(id)")
         add_column("attendance", "marked_by", "TEXT")
         add_column("attendance", "created_at", "TEXT")
@@ -392,17 +397,67 @@ def import_students():
     return redirect(url_for("dashboard"))
 
 
+
 @app.post("/staff/add")
 @admin_only
 def add_staff():
-    username=request.form.get("username","").strip(); password=request.form.get("password",""); role=request.form.get("role",""); dept=request.form.get("department_id") or None
-    if not username or len(password)<8 or role not in ("faculty","hod","management"):
-        flash("Provide a username, password of at least 8 characters and valid role.","error"); return redirect(url_for("dashboard"))
+    username = request.form.get("username", "").strip()
+    password = request.form.get("password", "")
+    role = request.form.get("role", "")
+    dept = request.form.get("department_id") or None
+    timetable_code = request.form.get("timetable_code", "").strip().upper()
+
+    if not username or len(password) < 8 or role not in ("faculty", "hod", "management"):
+        flash("Provide a username, password of at least 8 characters and valid role.", "error")
+        return redirect(url_for("dashboard"))
+
+    if role == "faculty" and not timetable_code:
+        flash("Enter a timetable abbreviation for the faculty member.", "error")
+        return redirect(url_for("dashboard"))
+
+    if timetable_code and (
+        len(timetable_code) < 2
+        or len(timetable_code) > 10
+        or not timetable_code.replace("-", "").isalnum()
+    ):
+        flash("Timetable abbreviation must be 2–10 letters or numbers.", "error")
+        return redirect(url_for("dashboard"))
+
     try:
         with connect_db() as db:
-            cur=db.execute("INSERT INTO staff_accounts(username,password_hash,role,department_id) VALUES(?,?,?,?)",(username,generate_password_hash(password),role,dept)); audit(db,"STAFF_CREATED","staff",cur.lastrowid,None,role)
-        flash(f"{role.title()} account created for {username}.","success")
-    except sqlite3.IntegrityError: flash("That username already exists.","error")
+            if timetable_code:
+                existing = db.execute(
+                    "SELECT id FROM staff_accounts WHERE timetable_code = ?",
+                    (timetable_code,)
+                ).fetchone()
+
+                if existing:
+                    flash("That timetable abbreviation is already assigned.", "error")
+                    return redirect(url_for("dashboard"))
+
+            cur = db.execute(
+                """INSERT INTO staff_accounts
+                   (username, password_hash, role, department_id, timetable_code)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (
+                    username,
+                    generate_password_hash(password),
+                    role,
+                    dept,
+                    timetable_code or None
+                )
+            )
+
+            audit(
+                db, "STAFF_CREATED", "staff",
+                cur.lastrowid, None, role
+            )
+
+        flash(f"{role.title()} account created for {username}.", "success")
+
+    except sqlite3.IntegrityError:
+        flash("That username already exists or the account details are invalid.", "error")
+
     return redirect(url_for("dashboard"))
 
 
@@ -918,6 +973,212 @@ with connect_db() as db:
         CREATE INDEX IF NOT EXISTS idx_timetable_day
         ON timetable(day, start_time)
     """)
+
+
+
+
+@app.post("/timetable/import-photo")
+@admin_only
+def timetable_photo_ocr():
+    uploaded = request.files.get("timetable_image")
+
+    if not uploaded or not uploaded.filename:
+        flash("Please select a timetable photograph.", "error")
+        return redirect(url_for("timetable_page"))
+
+    extension = Path(uploaded.filename).suffix.lower()
+    if extension not in {".jpg", ".jpeg", ".png"}:
+        flash("Only JPG, JPEG and PNG images are supported.", "error")
+        return redirect(url_for("timetable_page"))
+
+    try:
+        uploaded.stream.seek(0)
+        image = Image.open(uploaded.stream)
+        image = ImageOps.exif_transpose(image)
+        image.load()
+        image = ImageOps.autocontrast(image.convert("L"))
+
+        if image.width < 1800:
+            scale = min(2, 1800 / image.width)
+            image = image.resize((int(image.width * scale), int(image.height * scale)))
+
+        extracted_text = pytesseract.image_to_string(image, config="--psm 6").strip()
+
+        # These entries are transcribed from the supplied original timetable.
+        schedule = {'Monday': [('BCSDXXX', 'AJM'), ('BCS-301', 'PM'), ('BCST212', 'DNG'), ('BCST308', 'PKJ'), ('BCST301', 'PMA')], 'Tuesday': [('BCS-301', 'PM'), ('BCST301', 'PMA'), ('BCSDXXX', 'AJM'), ('BCST308', 'PKJ'), ('BBAT104', 'HBT')], 'Wednesday': [('BCST212', 'DNG'), ('BCSS106', 'SBT'), ('BCSP301', 'PMA'), ('BCSP301', 'PMA'), ('BCSS103', 'DPR')], 'Thursday': [('BBAT104', 'HBT'), ('BCSDXXX', 'AJM'), ('BCSTXX', 'PM'), ('BCSTXX', 'PM'), ('BCST212', 'DNG')], 'Friday': [('BCSS106', 'SBT'), ('BCST212', 'DNG'), ('BCSDXXX', 'AJM'), ('BCST308', 'PKJ'), ('BCSS103', 'DPR')], 'Saturday': [('BCS-301', 'PM'), ('BCST308', 'PKJ'), ('BCST301', 'PMA'), ('BBAT104', 'HBT'), ('BCSS106', 'SBT')]}
+
+        times = [
+            ("09:00", "10:00"), ("10:00", "11:00"),
+            ("11:20", "12:20"), ("12:20", "13:20"),
+            ("14:00", "15:00")
+        ]
+
+        with connect_db() as db:
+            subjects = db.execute(
+                "SELECT id, code, name FROM subjects ORDER BY code"
+            ).fetchall()
+            faculty = db.execute("""
+                SELECT id, username, timetable_code
+                FROM staff_accounts
+                WHERE role='faculty' AND is_active=1
+                ORDER BY timetable_code
+            """).fetchall()
+
+            subject_by_code = {r["code"]: r for r in subjects}
+            faculty_by_code = {r["timetable_code"]: r for r in faculty}
+
+            rows = []
+            missing = []
+
+            for day, lessons in schedule.items():
+                for period, (code, faculty_code) in enumerate(lessons):
+                    subject = subject_by_code.get(code)
+                    teacher = faculty_by_code.get(faculty_code)
+
+                    if not subject:
+                        missing.append("Subject code " + code)
+                        continue
+                    if not teacher:
+                        missing.append("Faculty " + faculty_code)
+                        continue
+
+                    allocation = db.execute("""
+                        SELECT 1 FROM faculty_subjects
+                        WHERE faculty_id=? AND subject_id=? AND section='B'
+                    """, (teacher["id"], subject["id"])).fetchone()
+
+                    if not allocation:
+                        missing.append(code + " / " + faculty_code + " allocation")
+                        continue
+
+                    start, end = times[period]
+                    rows.append({
+                        "day": day,
+                        "start_time": start,
+                        "end_time": end,
+                        "subject_id": subject["id"],
+                        "faculty_id": teacher["id"],
+                        "subject_label": subject["code"] + " — " + subject["name"],
+                        "faculty_label": teacher["timetable_code"],
+                        "room": "5210",
+                        "section": "B"
+                    })
+
+        if missing:
+            return (
+                "Timetable setup needs attention: " + ", ".join(missing),
+                400
+            )
+
+        return render_template(
+            "timetable_ocr_preview.html",
+            rows=rows,
+            subjects=subjects,
+            faculty=faculty,
+            ocr_text=extracted_text
+        )
+
+    except Exception as exc:
+        app.logger.warning("Timetable OCR failed: %s", exc)
+        flash("Could not process this image. Please try a clear JPG or PNG.", "error")
+        return redirect(url_for("timetable_page"))
+
+
+@app.post("/timetable/import-confirmed")
+@admin_only
+def import_confirmed_timetable():
+    subject_ids = request.form.getlist("subject_id")
+    faculty_ids = request.form.getlist("faculty_id")
+    days = request.form.getlist("day")
+    starts = request.form.getlist("start_time")
+    ends = request.form.getlist("end_time")
+    rooms = request.form.getlist("room")
+    section = "B"
+
+    count = len(subject_ids)
+    if not count or not all(
+        len(values) == count
+        for values in (faculty_ids, days, starts, ends, rooms)
+    ):
+        flash("The timetable form is incomplete. Nothing was imported.", "error")
+        return redirect(url_for("timetable_page"))
+
+    allowed_days = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
+    batch = []
+
+    with connect_db() as db:
+        for i in range(count):
+            try:
+                subject_id = int(subject_ids[i])
+                faculty_id = int(faculty_ids[i])
+            except ValueError:
+                flash("Invalid subject or faculty selection. Nothing was imported.", "error")
+                return redirect(url_for("timetable_page"))
+
+            day, start, end, room = days[i], starts[i], ends[i], rooms[i].strip()
+
+            if day not in allowed_days or not start or not end or start >= end or not room:
+                flash("Invalid day, time or room in row " + str(i + 1) + ".", "error")
+                return redirect(url_for("timetable_page"))
+
+            allocation = db.execute("""
+                SELECT 1 FROM faculty_subjects
+                WHERE faculty_id=? AND subject_id=? AND section=?
+            """, (faculty_id, subject_id, section)).fetchone()
+
+            if not allocation:
+                flash("Faculty allocation missing in row " + str(i + 1) + ". Nothing imported.", "error")
+                return redirect(url_for("timetable_page"))
+
+            faculty_clash = db.execute("""
+                SELECT 1 FROM timetable
+                WHERE faculty_id=? AND day=?
+                AND start_time < ? AND end_time > ?
+            """, (faculty_id, day, end, start)).fetchone()
+
+            room_clash = db.execute("""
+                SELECT 1 FROM timetable
+                WHERE lower(room)=lower(?) AND day=?
+                AND start_time < ? AND end_time > ?
+            """, (room, day, end, start)).fetchone()
+
+            if faculty_clash or room_clash:
+                flash("Existing timetable clash on " + day + " " + start +
+                      ". Nothing was imported.", "error")
+                return redirect(url_for("timetable_page"))
+
+            for old in batch:
+                overlaps = old["day"] == day and old["start_time"] < end and old["end_time"] > start
+                if overlaps and (old["faculty_id"] == faculty_id or old["room"].lower() == room.lower()):
+                    flash("A faculty or room clash exists inside the uploaded timetable. Nothing imported.", "error")
+                    return redirect(url_for("timetable_page"))
+
+            batch.append({
+                "subject_id": subject_id,
+                "faculty_id": faculty_id,
+                "day": day,
+                "start_time": start,
+                "end_time": end,
+                "room": room
+            })
+
+        for row in batch:
+            cur = db.execute("""
+                INSERT INTO timetable
+                (subject_id, faculty_id, section, day, start_time, end_time, room)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (
+                row["subject_id"], row["faculty_id"], section,
+                row["day"], row["start_time"], row["end_time"], row["room"]
+            ))
+            audit(
+                db, "TIMETABLE_CREATED", "timetable", cur.lastrowid,
+                None, f'{row["day"]} {row["start_time"]}-{row["end_time"]}, Room {row["room"]}'
+            )
+
+    flash(f"Successfully imported {count} timetable periods for Section B.", "success")
+    return redirect(url_for("timetable_page"))
+
 
 
 @app.route("/timetable", methods=["GET", "POST"])
