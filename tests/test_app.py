@@ -14,6 +14,21 @@ class AttendFlowTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         application.DB_PATH = Path(self.tmp.name) / "test.db"
         application.initialize_db()
+        with application.connect_db() as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS timetable (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    subject_id INTEGER NOT NULL REFERENCES subjects(id),
+                    faculty_id INTEGER NOT NULL REFERENCES staff_accounts(id),
+                    section TEXT NOT NULL DEFAULT 'A',
+                    day TEXT NOT NULL,
+                    start_time TEXT NOT NULL,
+                    end_time TEXT NOT NULL,
+                    room TEXT NOT NULL,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    CHECK(start_time < end_time)
+                )
+            """)
         application.app.config.update(TESTING=True)
         self.client = application.app.test_client()
 
@@ -60,6 +75,62 @@ class AttendFlowTests(unittest.TestCase):
     def test_logout(self):
         self.login()
         self.assertEqual(self.client.post("/logout").status_code, 302)
+
+    def test_timetable_rejects_section_time_clash(self):
+        with application.connect_db() as db:
+            faculty1 = db.execute(
+                "INSERT INTO staff_accounts(username,password_hash,role) VALUES(?,?,?)",
+                ("faculty1", generate_password_hash("Faculty@123"), "faculty")
+            ).lastrowid
+
+            faculty2 = db.execute(
+                "INSERT INTO staff_accounts(username,password_hash,role) VALUES(?,?,?)",
+                ("faculty2", generate_password_hash("Faculty@123"), "faculty")
+            ).lastrowid
+
+            subject1 = db.execute(
+                "INSERT INTO subjects(code,name) VALUES(?,?)",
+                ("SUB001", "Subject One")
+            ).lastrowid
+
+            subject2 = db.execute(
+                "INSERT INTO subjects(code,name) VALUES(?,?)",
+                ("SUB002", "Subject Two")
+            ).lastrowid
+
+            db.execute(
+                "INSERT INTO faculty_subjects(faculty_id,subject_id,section) VALUES(?,?,?)",
+                (faculty1, subject1, "A")
+            )
+            db.execute(
+                "INSERT INTO faculty_subjects(faculty_id,subject_id,section) VALUES(?,?,?)",
+                (faculty2, subject2, "A")
+            )
+
+            db.execute("""
+                INSERT INTO timetable
+                (subject_id,faculty_id,section,day,start_time,end_time,room)
+                VALUES(?,?,?,?,?,?,?)
+            """, (subject1, faculty1, "A", "Monday", "10:00", "11:00", "Room 101"))
+
+        self.login()
+
+        response = self.client.post("/timetable", data={
+            "subject_id": subject2,
+            "faculty_id": faculty2,
+            "section": "A",
+            "day": "Monday",
+            "start_time": "10:30",
+            "end_time": "11:30",
+            "room": "Room 202"
+        }, follow_redirects=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Section already has a class", response.data)
+
+        with application.connect_db() as db:
+            count = db.execute("SELECT COUNT(*) FROM timetable").fetchone()[0]
+            self.assertEqual(count, 1)
 
     def test_health(self):
         self.assertEqual(self.client.get("/health").json["status"], "ok")

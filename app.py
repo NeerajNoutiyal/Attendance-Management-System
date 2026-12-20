@@ -1034,103 +1034,6 @@ def timetable_photo_ocr():
         return redirect(url_for("timetable_page"))
 
 
-@app.post("/timetable/import-confirmed")
-@admin_only
-def import_confirmed_timetable():
-    subject_ids = request.form.getlist("subject_id")
-    faculty_ids = request.form.getlist("faculty_id")
-    days = request.form.getlist("day")
-    starts = request.form.getlist("start_time")
-    ends = request.form.getlist("end_time")
-    rooms = request.form.getlist("room")
-    section = "B"
-
-    count = len(subject_ids)
-    if not count or not all(
-        len(values) == count
-        for values in (faculty_ids, days, starts, ends, rooms)
-    ):
-        flash("The timetable form is incomplete. Nothing was imported.", "error")
-        return redirect(url_for("timetable_page"))
-
-    allowed_days = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
-    batch = []
-
-    with connect_db() as db:
-        for i in range(count):
-            try:
-                subject_id = int(subject_ids[i])
-                faculty_id = int(faculty_ids[i])
-            except ValueError:
-                flash("Invalid subject or faculty selection. Nothing was imported.", "error")
-                return redirect(url_for("timetable_page"))
-
-            day, start, end, room = days[i], starts[i], ends[i], rooms[i].strip()
-
-            if day not in allowed_days or not start or not end or start >= end or not room:
-                flash("Invalid day, time or room in row " + str(i + 1) + ".", "error")
-                return redirect(url_for("timetable_page"))
-
-            allocation = db.execute("""
-                SELECT 1 FROM faculty_subjects
-                WHERE faculty_id=? AND subject_id=? AND section=?
-            """, (faculty_id, subject_id, section)).fetchone()
-
-            if not allocation:
-                flash("Faculty allocation missing in row " + str(i + 1) + ". Nothing imported.", "error")
-                return redirect(url_for("timetable_page"))
-
-            faculty_clash = db.execute("""
-                SELECT 1 FROM timetable
-                WHERE faculty_id=? AND day=?
-                AND start_time < ? AND end_time > ?
-            """, (faculty_id, day, end, start)).fetchone()
-
-            room_clash = db.execute("""
-                SELECT 1 FROM timetable
-                WHERE lower(room)=lower(?) AND day=?
-                AND start_time < ? AND end_time > ?
-            """, (room, day, end, start)).fetchone()
-
-            if faculty_clash or room_clash:
-                flash("Existing timetable clash on " + day + " " + start +
-                      ". Nothing was imported.", "error")
-                return redirect(url_for("timetable_page"))
-
-            for old in batch:
-                overlaps = old["day"] == day and old["start_time"] < end and old["end_time"] > start
-                if overlaps and (old["faculty_id"] == faculty_id or old["room"].lower() == room.lower()):
-                    flash("A faculty or room clash exists inside the uploaded timetable. Nothing imported.", "error")
-                    return redirect(url_for("timetable_page"))
-
-            batch.append({
-                "subject_id": subject_id,
-                "faculty_id": faculty_id,
-                "day": day,
-                "start_time": start,
-                "end_time": end,
-                "room": room
-            })
-
-        for row in batch:
-            cur = db.execute("""
-                INSERT INTO timetable
-                (subject_id, faculty_id, section, day, start_time, end_time, room)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, (
-                row["subject_id"], row["faculty_id"], section,
-                row["day"], row["start_time"], row["end_time"], row["room"]
-            ))
-            audit(
-                db, "TIMETABLE_CREATED", "timetable", cur.lastrowid,
-                None, f'{row["day"]} {row["start_time"]}-{row["end_time"]}, Room {row["room"]}'
-            )
-
-    flash(f"Successfully imported {count} timetable periods for Section B.", "success")
-    return redirect(url_for("timetable_page"))
-
-
-
 @app.route("/timetable", methods=["GET", "POST"])
 @login_required(*ROLES)
 def timetable_page():
@@ -1187,12 +1090,22 @@ def timetable_page():
                 AND start_time < ? AND end_time > ?
             """, (room, day, end, start)).fetchone()
 
+            section_clash = db.execute("""
+                SELECT id FROM timetable
+                WHERE lower(trim(section))=lower(trim(?)) AND day=?
+                AND start_time < ? AND end_time > ?
+            """, (section, day, end, start)).fetchone()
+
             if faculty_clash:
                 flash("Faculty timetable clash detected. Entry not saved.", "error")
                 return redirect(url_for("timetable_page"))
 
             if room_clash:
                 flash("Room is already booked during this time.", "error")
+                return redirect(url_for("timetable_page"))
+
+            if section_clash:
+                flash("Section already has a class during this time.", "error")
                 return redirect(url_for("timetable_page"))
 
             cur = db.execute("""
