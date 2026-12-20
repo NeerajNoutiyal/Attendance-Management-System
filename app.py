@@ -1004,15 +1004,7 @@ def timetable_photo_ocr():
 
         extracted_text = pytesseract.image_to_string(image, config="--psm 6").strip()
 
-        # These entries are transcribed from the supplied original timetable.
-        schedule = {'Monday': [('BCSDXXX', 'AJM'), ('BCS-301', 'PM'), ('BCST212', 'DNG'), ('BCST308', 'PKJ'), ('BCST301', 'PMA')], 'Tuesday': [('BCS-301', 'PM'), ('BCST301', 'PMA'), ('BCSDXXX', 'AJM'), ('BCST308', 'PKJ'), ('BBAT104', 'HBT')], 'Wednesday': [('BCST212', 'DNG'), ('BCSS106', 'SBT'), ('BCSP301', 'PMA'), ('BCSP301', 'PMA'), ('BCSS103', 'DPR')], 'Thursday': [('BBAT104', 'HBT'), ('BCSDXXX', 'AJM'), ('BCSTXX', 'PM'), ('BCSTXX', 'PM'), ('BCST212', 'DNG')], 'Friday': [('BCSS106', 'SBT'), ('BCST212', 'DNG'), ('BCSDXXX', 'AJM'), ('BCST308', 'PKJ'), ('BCSS103', 'DPR')], 'Saturday': [('BCS-301', 'PM'), ('BCST308', 'PKJ'), ('BCST301', 'PMA'), ('BBAT104', 'HBT'), ('BCSS106', 'SBT')]}
-
-        times = [
-            ("09:00", "10:00"), ("10:00", "11:00"),
-            ("11:20", "12:20"), ("12:20", "13:20"),
-            ("14:00", "15:00")
-        ]
-
+        # OCR extracts text only. It must never invent timetable entries.
         with connect_db() as db:
             subjects = db.execute(
                 "SELECT id, code, name FROM subjects ORDER BY code"
@@ -1024,51 +1016,9 @@ def timetable_photo_ocr():
                 ORDER BY timetable_code
             """).fetchall()
 
-            subject_by_code = {r["code"]: r for r in subjects}
-            faculty_by_code = {r["timetable_code"]: r for r in faculty}
-
-            rows = []
-            missing = []
-
-            for day, lessons in schedule.items():
-                for period, (code, faculty_code) in enumerate(lessons):
-                    subject = subject_by_code.get(code)
-                    teacher = faculty_by_code.get(faculty_code)
-
-                    if not subject:
-                        missing.append("Subject code " + code)
-                        continue
-                    if not teacher:
-                        missing.append("Faculty " + faculty_code)
-                        continue
-
-                    allocation = db.execute("""
-                        SELECT 1 FROM faculty_subjects
-                        WHERE faculty_id=? AND subject_id=? AND section='B'
-                    """, (teacher["id"], subject["id"])).fetchone()
-
-                    if not allocation:
-                        missing.append(code + " / " + faculty_code + " allocation")
-                        continue
-
-                    start, end = times[period]
-                    rows.append({
-                        "day": day,
-                        "start_time": start,
-                        "end_time": end,
-                        "subject_id": subject["id"],
-                        "faculty_id": teacher["id"],
-                        "subject_label": subject["code"] + " — " + subject["name"],
-                        "faculty_label": teacher["timetable_code"],
-                        "room": "5210",
-                        "section": "B"
-                    })
-
-        if missing:
-            return (
-                "Timetable setup needs attention: " + ", ".join(missing),
-                400
-            )
+        # No timetable rows are prefilled. Admin must verify and enter
+        # the actual timetable details before importing them.
+        rows = []
 
         return render_template(
             "timetable_ocr_preview.html",
