@@ -10,15 +10,39 @@
     <strong>Session ID:</strong> {{ sess.id }} |
     <strong>Date:</strong> {{ sess.session_date }} |
     <strong>Section:</strong> {{ sess.section }} |
-    <strong>Course:</strong> {{ sess.course_name or 'Not specified' }}
+    <strong>Course:</strong> {{ sess.course_name or 'Not specified' }} |
+    <strong>Status:</strong>
+    {% if sess.status == 'Closed' %}
+      <span class="muted"><strong>Closed</strong></span>
+    {% else %}
+      <strong>Open</strong>
+    {% endif %}
   </p>
+
+  {% if sess.status == 'Open' and session.get('role') in ['admin', 'hod'] %}
+  <form method="post"
+        action="{{ url_for('close_attendance_session', session_id=sess.id) }}"
+        onsubmit="return confirm('Close this attendance session? New attendance entries will be blocked.');">
+    <button type="submit" class="secondary">Close Attendance Session</button>
+  </form>
+  {% endif %}
+
+  {% if sess.status == 'Closed' %}
+    <p class="small muted">
+      This session is closed. New attendance entries are disabled.
+      Authorized reviewers can still review correction requests.
+    </p>
+  {% endif %}
+
   <p class="small muted">
     Students already saved for this session are locked and cannot be overwritten here.
   </p>
 </section>
 
 <section class="panel">
-  {% if students %}
+  {% if sess.status == "Closed" %}
+    <p><strong>Attendance marking is disabled because this session is closed.</strong></p>
+  {% elif students %}
   <form method="post">
     <input type="hidden" name="session_id" value="{{ sess.id }}">
     <div class="tablewrap">

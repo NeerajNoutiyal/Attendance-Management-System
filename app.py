@@ -457,6 +457,9 @@ def mark_attendance():
         sess=db.execute("SELECT * FROM attendance_sessions WHERE id=?",(session_id,)).fetchone()
         student=db.execute("SELECT * FROM students WHERE id=? AND is_active=1",(student_id,)).fetchone()
         if not sess or not student: flash("Session or student not found.","error"); return redirect(url_for("dashboard"))
+        if sess["status"] != "Open":
+            flash("This attendance session is closed. Attendance cannot be changed.","error")
+            return redirect(url_for("dashboard"))
         if (student["section"] or "A") != (sess["section"] or "A"): flash("This student is not in the session section.","error"); return redirect(url_for("dashboard"))
         subject=db.execute("SELECT sub.course_id,c.name AS course_name FROM subjects sub LEFT JOIN courses c ON c.id=sub.course_id WHERE sub.id=?",(sess["subject_id"],)).fetchone()
         if subject and subject["course_name"] and student["course"].strip().lower()!=subject["course_name"].strip().lower():
@@ -524,6 +527,10 @@ def quick_attendance():
         }
 
         if request.method == "POST":
+            if sess["status"] != "Open":
+                flash("This attendance session is closed. No attendance was saved.","error")
+                return redirect(url_for("quick_attendance", session_id=session_id))
+
             saved = 0
             skipped = 0
 
@@ -575,6 +582,42 @@ def quick_attendance():
         students=students,
         existing=existing
     )
+
+
+
+@app.post("/attendance/session/<int:session_id>/close")
+@reviewer
+def close_attendance_session(session_id):
+    with connect_db() as db:
+        sess = db.execute(
+            "SELECT * FROM attendance_sessions WHERE id=?",
+            (session_id,)
+        ).fetchone()
+
+        if not sess:
+            flash("Attendance session not found.", "error")
+            return redirect(url_for("dashboard"))
+
+        if sess["status"] == "Closed":
+            flash("This session is already closed.", "error")
+            return redirect(url_for("quick_attendance", session_id=session_id))
+
+        db.execute(
+            "UPDATE attendance_sessions SET status='Closed' WHERE id=?",
+            (session_id,)
+        )
+        audit(
+            db,
+            "SESSION_CLOSED",
+            "attendance_session",
+            session_id,
+            "Open",
+            "Closed",
+            "Session closed by authorized reviewer"
+        )
+
+    flash("Attendance session closed successfully. New attendance entries are now blocked.", "success")
+    return redirect(url_for("quick_attendance", session_id=session_id))
 
 @app.post("/corrections/request/<int:attendance_id>")
 @login_required("student")
@@ -704,3 +747,172 @@ def health(): return {"status":"ok","application":"AttendFlow"}
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0",port=int(os.environ.get("PORT",5000)),debug=False)
+
+
+# ==========================================================
+# TIMETABLE MANAGEMENT MODULE
+# ==========================================================
+
+with connect_db() as db:
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS timetable (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            subject_id INTEGER NOT NULL REFERENCES subjects(id),
+            faculty_id INTEGER NOT NULL REFERENCES staff_accounts(id),
+            section TEXT NOT NULL DEFAULT 'A',
+            day TEXT NOT NULL,
+            start_time TEXT NOT NULL,
+            end_time TEXT NOT NULL,
+            room TEXT NOT NULL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            CHECK(start_time < end_time)
+        )
+    """)
+    db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_timetable_day
+        ON timetable(day, start_time)
+    """)
+
+
+@app.route("/timetable", methods=["GET", "POST"])
+@login_required(*ROLES)
+def timetable_page():
+    role = session.get("role")
+
+    with connect_db() as db:
+        if request.method == "POST":
+            if role != "admin":
+                flash("Only administrators can change the timetable.", "error")
+                return redirect(url_for("timetable_page"))
+
+            subject_id = request.form.get("subject_id", type=int)
+            faculty_id = request.form.get("faculty_id", type=int)
+            section = request.form.get("section", "A").strip() or "A"
+            day = request.form.get("day", "").strip()
+            start = request.form.get("start_time", "").strip()
+            end = request.form.get("end_time", "").strip()
+            room = request.form.get("room", "").strip()
+
+            allowed_days = [
+                "Monday", "Tuesday", "Wednesday",
+                "Thursday", "Friday", "Saturday"
+            ]
+
+            if not all([subject_id, faculty_id, day, start, end, room]):
+                flash("Please complete every timetable field.", "error")
+                return redirect(url_for("timetable_page"))
+
+            if day not in allowed_days or start >= end:
+                flash("Invalid day or time range.", "error")
+                return redirect(url_for("timetable_page"))
+
+            allocation = db.execute("""
+                SELECT 1 FROM faculty_subjects
+                WHERE faculty_id=? AND subject_id=? AND section=?
+            """, (faculty_id, subject_id, section)).fetchone()
+
+            if not allocation:
+                flash(
+                    "Faculty must be allocated to this subject and section first.",
+                    "error"
+                )
+                return redirect(url_for("timetable_page"))
+
+            faculty_clash = db.execute("""
+                SELECT id FROM timetable
+                WHERE faculty_id=? AND day=?
+                AND start_time < ? AND end_time > ?
+            """, (faculty_id, day, end, start)).fetchone()
+
+            room_clash = db.execute("""
+                SELECT id FROM timetable
+                WHERE lower(room)=lower(?) AND day=?
+                AND start_time < ? AND end_time > ?
+            """, (room, day, end, start)).fetchone()
+
+            if faculty_clash:
+                flash("Faculty timetable clash detected. Entry not saved.", "error")
+                return redirect(url_for("timetable_page"))
+
+            if room_clash:
+                flash("Room is already booked during this time.", "error")
+                return redirect(url_for("timetable_page"))
+
+            cur = db.execute("""
+                INSERT INTO timetable
+                (subject_id, faculty_id, section, day,
+                 start_time, end_time, room)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (subject_id, faculty_id, section, day, start, end, room))
+
+            audit(
+                db, "TIMETABLE_CREATED", "timetable",
+                cur.lastrowid, None,
+                f"{day} {start}-{end}, Room {room}"
+            )
+            flash("Timetable entry created successfully.", "success")
+            return redirect(url_for("timetable_page"))
+
+        query = """
+            SELECT t.*, sub.code, sub.name AS subject_name,
+                   st.username AS faculty_name
+            FROM timetable t
+            JOIN subjects sub ON sub.id=t.subject_id
+            JOIN staff_accounts st ON st.id=t.faculty_id
+        """
+        params = ()
+
+        if role == "faculty":
+            query += " WHERE st.username=?"
+            params = (session.get("staff_username"),)
+
+        query += """
+            ORDER BY CASE t.day
+                WHEN 'Monday' THEN 1 WHEN 'Tuesday' THEN 2
+                WHEN 'Wednesday' THEN 3 WHEN 'Thursday' THEN 4
+                WHEN 'Friday' THEN 5 ELSE 6 END,
+                t.start_time
+        """
+
+        entries = db.execute(query, params).fetchall()
+
+        subjects = db.execute("""
+            SELECT * FROM subjects ORDER BY code
+        """).fetchall() if role == "admin" else []
+
+        faculty = db.execute("""
+            SELECT * FROM staff_accounts
+            WHERE role='faculty' AND is_active=1 ORDER BY username
+        """).fetchall() if role == "admin" else []
+
+    return render_template(
+        "timetable.html",
+        entries=entries,
+        subjects=subjects,
+        faculty=faculty,
+        role=role
+    )
+
+
+@app.post("/timetable/<int:entry_id>/delete")
+@admin_only
+def delete_timetable_entry(entry_id):
+    with connect_db() as db:
+        entry = db.execute(
+            "SELECT * FROM timetable WHERE id=?", (entry_id,)
+        ).fetchone()
+
+        if not entry:
+            flash("Timetable entry not found.", "error")
+        else:
+            db.execute("DELETE FROM timetable WHERE id=?", (entry_id,))
+            audit(
+                db, "TIMETABLE_DELETED", "timetable",
+                entry_id,
+                f"{entry['day']} {entry['start_time']}-{entry['end_time']}",
+                None,
+                "Administrator removed timetable entry"
+            )
+            flash("Timetable entry deleted.", "success")
+
+    return redirect(url_for("timetable_page"))
