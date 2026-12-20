@@ -1,3 +1,446 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{% block title %}AttendFlow{% endblock %}</title><link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}"><style>
-:root{--ink:#17233d;--muted:#64748b;--line:#dce3ef;--bg:#f4f7fc;--brand:#4f46e5}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 Inter,system-ui,Arial}.wrap{max-width:1450px;margin:auto;padding:24px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:16px;padding:14px 20px;margin-bottom:20px}.brand{font-size:21px;font-weight:850;color:var(--ink);text-decoration:none}.brand span{color:var(--brand)}.nav{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.nav a{color:#34415e;text-decoration:none;font-weight:650}.panel,.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:20px;margin:0 0 18px;box-shadow:0 4px 16px #1d35570a}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:18px}.stat{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px}.stat b{display:block;font-size:27px}.muted{color:var(--muted)}h1{font-size:26px;margin:5px 0 15px}h2{font-size:18px;margin:0 0 14px}h3{font-size:15px;margin:0 0 10px}form.inline{display:inline}label{display:block;font-weight:650;font-size:12px;color:#475569;margin-bottom:10px}input,select,textarea{width:100%;padding:10px 11px;border:1px solid #cbd5e1;border-radius:9px;background:#fff;color:#17233d;font:inherit;margin-top:5px}textarea{min-height:75px}.btn,button{display:inline-block;background:var(--brand);color:white;border:0;border-radius:9px;padding:10px 14px;font-weight:700;cursor:pointer;text-decoration:none}.btn.secondary,button.secondary{background:#e8eaff;color:#3730a3}.btn.danger{background:#b91c1c}.tablewrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:580px}th,td{text-align:left;padding:10px;border-bottom:1px solid #e8edf5}th{font-size:11px;color:#64748b;text-transform:uppercase}.flash{padding:11px 14px;border-radius:9px;margin:8px 0;background:#e0f2fe}.flash.error{background:#fee2e2;color:#991b1b}.flash.success{background:#dcfce7;color:#166534}.section{margin-top:22px}.pill{background:#eef2ff;color:#4338ca;border-radius:20px;padding:3px 8px;font-size:11px}.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}.small{font-size:12px}.footer{text-align:center;color:#94a3b8;padding:20px}@media(max-width:600px){.wrap{padding:12px}.panel{padding:14px}}
-</style></head><body><div class="wrap"><header class="top"><a class="brand" href="{{ url_for('dashboard') if session.get('role') else url_for('login') }}">Attend<span>Flow</span></a><nav class="nav"><a href="{{ url_for('dashboard') }}">Dashboard</a>{% if session.get('role') in ['admin','hod','management'] %}<a href="{{ url_for('reports') }}">TQM &amp; Reports</a>{% endif %}{% if session.get('role') in ['admin','hod'] %}<a href="{{ url_for('corrections') }}">Corrections</a>{% endif %}{% if session.get('role') in ['admin','management'] %}<a href="{{ url_for('audit_page') }}">Audit log</a>{% endif %}<a href="{{ url_for('timetable_page') }}">Timetable</a><a href="{{ url_for('help_page') }}">Help</a>{% if session.get('role') %}<form class="inline" method="post" action="{{ url_for('logout') }}"><button class="secondary">Sign out</button></form>{% endif %}</nav></header>{% with messages=get_flashed_messages(with_categories=true) %}{% for category,message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}{% endwith %}{% block content %}{% endblock %}<footer class="footer">AttendFlow · Quality-focused attendance management</footer></div></body></html>
+
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}AttendFlow{% endblock %}</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='style.css') }}">
+
+    <style>
+        :root {
+            --ink: #202a35;
+            --muted: #77818b;
+            --paper: #f7f5f0;
+            --surface: #ffffff;
+            --line: #e8e4dc;
+            --accent: #963f48;
+            --accent-dark: #753039;
+            --navy: #202b36;
+            --soft: #f2ece8;
+            --success: #e6f1e9;
+            --danger: #fae9e7;
+            --shadow: 0 8px 28px rgba(35, 42, 48, .045);
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            background: var(--paper);
+            color: var(--ink);
+            font-family: Inter, "Segoe UI", Arial, sans-serif;
+            font-size: 14px;
+            line-height: 1.65;
+        }
+
+        .wrap {
+            max-width: 1500px;
+            margin: auto;
+            padding: 28px 36px;
+        }
+
+        /* Main navigation */
+        .top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 18px;
+            padding: 17px 23px;
+            background: var(--navy);
+            border-radius: 5px;
+            margin-bottom: 30px;
+            box-shadow: var(--shadow);
+        }
+
+        .brand {
+            color: #fff;
+            text-decoration: none;
+            font-family: Georgia, serif;
+            font-size: 27px;
+            font-weight: 700;
+            letter-spacing: -.8px;
+        }
+
+        .brand span {
+            color: #d99b91;
+        }
+
+        .nav {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 7px;
+        }
+
+        .nav a {
+            color: #e6e8e9;
+            text-decoration: none;
+            font-size: 12px;
+            font-weight: 650;
+            padding: 9px 12px;
+            border-radius: 3px;
+            transition: background .2s, color .2s;
+        }
+
+        .nav a:hover {
+            background: rgba(255,255,255,.12);
+            color: #fff;
+        }
+
+        .nav form {
+            margin-left: 5px;
+        }
+
+        /* Headings */
+        h1, h2, h3 {
+            color: var(--ink);
+        }
+
+        h1 {
+            font-family: Georgia, "Times New Roman", serif;
+            font-size: clamp(27px, 3vw, 36px);
+            line-height: 1.2;
+            font-weight: 600;
+            letter-spacing: -.8px;
+            margin: 5px 0 19px;
+        }
+
+        h2 {
+            font-family: Georgia, "Times New Roman", serif;
+            font-size: 22px;
+            font-weight: 600;
+            margin: 0 0 15px;
+        }
+
+        h3 {
+            font-size: 15px;
+            font-weight: 700;
+            margin: 0 0 11px;
+        }
+
+        p {
+            color: #59636d;
+        }
+
+        .muted {
+            color: var(--muted);
+        }
+
+        /* Cards and panels */
+        .panel, .card {
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: 5px;
+            padding: 23px;
+            margin: 0 0 20px;
+            box-shadow: var(--shadow);
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 17px;
+        }
+
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+            gap: 15px;
+            margin-bottom: 22px;
+        }
+
+        .stat {
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-top: 3px solid var(--accent);
+            border-radius: 4px;
+            padding: 19px;
+            box-shadow: var(--shadow);
+        }
+
+        .stat b {
+            display: block;
+            font-family: Georgia, serif;
+            font-size: 32px;
+            font-weight: 600;
+            line-height: 1.3;
+            color: var(--ink);
+        }
+
+        .stat span {
+            color: var(--muted);
+            font-size: 12px;
+        }
+
+        /* Forms */
+        label {
+            display: block;
+            font-size: 12px;
+            font-weight: 700;
+            color: #59636d;
+            margin-bottom: 10px;
+        }
+
+        input, select, textarea {
+            width: 100%;
+            padding: 11px 13px;
+            border: 1px solid #dedbd4;
+            border-radius: 4px;
+            background: #fff;
+            color: var(--ink);
+            font: inherit;
+            margin-top: 5px;
+            transition: border .2s, box-shadow .2s;
+        }
+
+        input:focus, select:focus, textarea:focus {
+            outline: none;
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px rgba(150,63,72,.09);
+        }
+
+        textarea {
+            min-height: 85px;
+            resize: vertical;
+        }
+
+        /* Buttons */
+        .btn, button {
+            display: inline-block;
+            background: var(--accent);
+            color: white;
+            border: 1px solid var(--accent);
+            border-radius: 4px;
+            padding: 10px 17px;
+            font: inherit;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+            text-decoration: none;
+            transition: background .2s, transform .2s;
+        }
+
+        .btn:hover, button:hover {
+            background: var(--accent-dark);
+            border-color: var(--accent-dark);
+            transform: translateY(-1px);
+        }
+
+        .btn.secondary, button.secondary {
+            background: transparent;
+            border-color: rgba(255,255,255,.35);
+            color: #fff;
+        }
+
+        .btn.secondary:hover, button.secondary:hover {
+            background: rgba(255,255,255,.12);
+        }
+
+        .btn.danger {
+            background: #a83232;
+            border-color: #a83232;
+        }
+
+        form.inline {
+            display: inline;
+        }
+
+        /* Tables */
+        .tablewrap {
+            width: 100%;
+            overflow-x: auto;
+            border-radius: 4px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            min-width: 580px;
+            background: #fff;
+        }
+
+        th, td {
+            text-align: left;
+            padding: 13px 14px;
+            border-bottom: 1px solid var(--line);
+        }
+
+        th {
+            background: #f5f2ed;
+            color: #69737c;
+            font-size: 10px;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        tbody tr:hover {
+            background: #fbf9f6;
+        }
+
+        /* Messages and labels */
+        .flash {
+            padding: 12px 16px;
+            border-radius: 4px;
+            margin: 10px 0 17px;
+            background: #e9eff5;
+            color: #304d68;
+            border-left: 4px solid #597b9b;
+        }
+
+        .flash.error {
+            background: var(--danger);
+            color: #8d3030;
+            border-left-color: #b54b4b;
+        }
+
+        .flash.success {
+            background: var(--success);
+            color: #326544;
+            border-left-color: #548b63;
+        }
+
+        .pill {
+            display: inline-block;
+            background: var(--soft);
+            color: var(--accent-dark);
+            border-radius: 3px;
+            padding: 4px 9px;
+            font-size: 11px;
+            font-weight: 700;
+        }
+
+        .section {
+            margin-top: 28px;
+        }
+
+        .two {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+            gap: 18px;
+        }
+
+        .small {
+            font-size: 12px;
+        }
+
+        .footer {
+            text-align: center;
+            color: #92918c;
+            padding: 28px 12px;
+            margin-top: 35px;
+            border-top: 1px solid var(--line);
+            font-size: 12px;
+        }
+
+        /* Responsive layout */
+        @media (max-width: 850px) {
+            .wrap {
+                padding: 18px;
+            }
+
+            .top {
+                align-items: flex-start;
+                flex-direction: column;
+            }
+
+            .nav {
+                width: 100%;
+            }
+        }
+
+        @media (max-width: 600px) {
+            .wrap {
+                padding: 12px;
+            }
+
+            .top {
+                padding: 16px;
+                margin-bottom: 20px;
+            }
+
+            .nav {
+                gap: 3px;
+            }
+
+            .nav a {
+                padding: 8px;
+                font-size: 11px;
+            }
+
+            .panel, .card {
+                padding: 15px;
+            }
+
+            .stats {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+
+            .stat {
+                padding: 13px;
+            }
+
+            .stat b {
+                font-size: 25px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <div class="wrap">
+
+        <header class="top">
+            <a class="brand"
+               href="{{ url_for('dashboard') if session.get('role') else url_for('login') }}">
+                Attend<span>Flow</span>
+            </a>
+
+            <nav class="nav">
+                <a href="{{ url_for('dashboard') }}">Dashboard</a>
+
+                {% if session.get('role') in ['admin','hod','management'] %}
+                <a href="{{ url_for('reports') }}">TQM &amp; Reports</a>
+                {% endif %}
+
+                {% if session.get('role') in ['admin','hod'] %}
+                <a href="{{ url_for('corrections') }}">Corrections</a>
+                {% endif %}
+
+                {% if session.get('role') in ['admin','management'] %}
+                <a href="{{ url_for('audit_page') }}">Audit log</a>
+                {% endif %}
+
+                <a href="{{ url_for('timetable_page') }}">Timetable</a>
+                <a href="{{ url_for('help_page') }}">Help</a>
+
+                {% if session.get('role') %}
+                <form class="inline" method="post"
+                      action="{{ url_for('logout') }}">
+                    <button class="secondary">Sign out</button>
+                </form>
+                {% endif %}
+            </nav>
+        </header>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% for category, message in messages %}
+                <div class="flash {{ category }}">{{ message }}</div>
+            {% endfor %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+
+        <footer class="footer">
+            AttendFlow · Quality-focused attendance management
+        </footer>
+
+    </div>
+</body>
+</html>

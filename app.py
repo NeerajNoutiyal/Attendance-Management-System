@@ -214,12 +214,29 @@ def dashboard():
     role = session["role"]
     with connect_db() as db:
         if role == "student":
-            student = db.execute("SELECT * FROM students WHERE id=?", (session["student_id"],)).fetchone()
-            rows = db.execute("SELECT a.*,sub.name AS subject_name,sub.code FROM attendance a LEFT JOIN attendance_sessions x ON x.id=a.session_id LEFT JOIN subjects sub ON sub.id=x.subject_id WHERE a.student_id=? ORDER BY a.date DESC,a.id DESC", (session["student_id"],)).fetchall()
-            total = len(rows); present = sum(r["status"] == "Present" for r in rows)
-            pct = round(100*present/total, 1) if total else 0
-            pending = db.execute("SELECT COUNT(*) FROM correction_requests WHERE student_id=? AND status='Pending'", (session["student_id"],)).fetchone()[0]
-            return render_template("student.html", student=student, rows=rows, total=total, present=present, pct=pct, pending=pending)
+            student = db.execute(
+                "SELECT * FROM students WHERE id=?", (session["student_id"],)
+            ).fetchone()
+            rows = db.execute("""
+                SELECT a.*, sub.name AS subject_name, sub.code
+                FROM attendance a
+                LEFT JOIN attendance_sessions x ON x.id=a.session_id
+                LEFT JOIN subjects sub ON sub.id=x.subject_id
+                WHERE a.student_id=?
+                ORDER BY a.date DESC, a.id DESC
+            """, (session["student_id"],)).fetchall()
+            total = len(rows)
+            present = sum(r["status"] == "Present" for r in rows)
+            pct = round(100 * present / total, 1) if total else 0
+            pending = db.execute(
+                "SELECT COUNT(*) FROM correction_requests WHERE student_id=? AND status='Pending'",
+                (session["student_id"],)
+            ).fetchone()[0]
+            return render_template(
+                "student.html", student=student, rows=rows,
+                total=total, present=present, pct=pct, pending=pending
+            )
+
         if role in ("hod", "management"):
             counts = {
                 "students": db.execute("SELECT COUNT(*) FROM students WHERE is_active=1").fetchone()[0],
@@ -229,27 +246,194 @@ def dashboard():
                 "attendance": db.execute("SELECT COUNT(*) FROM attendance").fetchone()[0],
                 "audit": db.execute("SELECT COUNT(*) FROM audit_logs").fetchone()[0],
             }
-            dept = db.execute("SELECT d.name,COUNT(s.id) AS students FROM departments d LEFT JOIN students s ON s.department_id=d.id AND s.is_active=1 GROUP BY d.id ORDER BY d.name").fetchall()
-            shortages = db.execute("""SELECT s.id,s.name,s.roll_no,COUNT(a.id) total,SUM(CASE WHEN a.status='Present' THEN 1 ELSE 0 END) present FROM students s LEFT JOIN attendance a ON a.student_id=s.id WHERE s.is_active=1 GROUP BY s.id HAVING COUNT(a.id)>0 AND (100.0*SUM(CASE WHEN a.status='Present' THEN 1 ELSE 0 END)/COUNT(a.id))<75 ORDER BY (1.0*SUM(CASE WHEN a.status='Present' THEN 1 ELSE 0 END)/COUNT(a.id))""").fetchall()
-            return render_template("management.html", counts=counts, departments=dept, shortages=shortages)
+            dept = db.execute("""
+                SELECT d.name, COUNT(s.id) AS students
+                FROM departments d
+                LEFT JOIN students s ON s.department_id=d.id AND s.is_active=1
+                GROUP BY d.id ORDER BY d.name
+            """).fetchall()
+            shortages = db.execute("""
+                SELECT s.id, s.name, s.roll_no, COUNT(a.id) total,
+                       SUM(CASE WHEN a.status='Present' THEN 1 ELSE 0 END) present
+                FROM students s LEFT JOIN attendance a ON a.student_id=s.id
+                WHERE s.is_active=1
+                GROUP BY s.id
+                HAVING COUNT(a.id)>0 AND
+                    (100.0*SUM(CASE WHEN a.status='Present' THEN 1 ELSE 0 END)/COUNT(a.id))<75
+                ORDER BY (1.0*SUM(CASE WHEN a.status='Present' THEN 1 ELSE 0 END)/COUNT(a.id))
+            """).fetchall()
+            return render_template(
+                "management.html", counts=counts, departments=dept,
+                shortages=shortages
+            )
+
         staff = current_staff(db) if role == "faculty" else None
-        students = db.execute("SELECT s.*,d.name AS department FROM students s LEFT JOIN departments d ON d.id=s.department_id WHERE s.is_active=1 ORDER BY s.name").fetchall()
-        departments = db.execute("SELECT * FROM departments ORDER BY name").fetchall()
-        courses = db.execute("SELECT c.*,d.name AS department FROM courses c LEFT JOIN departments d ON d.id=c.department_id ORDER BY c.name").fetchall()
-        semesters = db.execute("SELECT se.*,c.name AS course FROM semesters se LEFT JOIN courses c ON c.id=se.course_id ORDER BY se.academic_year DESC,se.name").fetchall()
-        subjects = db.execute("SELECT sub.*,c.name AS course,se.name AS semester FROM subjects sub LEFT JOIN courses c ON c.id=sub.course_id LEFT JOIN semesters se ON se.id=sub.semester_id ORDER BY sub.code").fetchall()
-        faculty = db.execute("SELECT * FROM staff_accounts WHERE role='faculty' AND is_active=1 ORDER BY username").fetchall()
-        allocations = db.execute("SELECT fs.id,st.username,sub.code,sub.name,fs.section FROM faculty_subjects fs JOIN staff_accounts st ON st.id=fs.faculty_id JOIN subjects sub ON sub.id=fs.subject_id ORDER BY st.username,sub.code").fetchall()
+        today = date.today().isoformat()
+
         if role == "faculty":
-            assignments = db.execute("SELECT fs.*,sub.name,sub.code,sub.id AS subject_id FROM faculty_subjects fs JOIN subjects sub ON sub.id=fs.subject_id JOIN staff_accounts st ON st.id=fs.faculty_id WHERE st.username=? ORDER BY sub.code", (session["staff_username"],)).fetchall()
-        else: assignments = []
-        recent = db.execute("SELECT a.*,s.name,s.roll_no FROM attendance a JOIN students s ON s.id=a.student_id ORDER BY a.date DESC,a.id DESC LIMIT 30").fetchall()
-        pending = db.execute("SELECT COUNT(*) FROM correction_requests WHERE status='Pending'").fetchone()[0]
-        total = len(students); today = date.today().isoformat()
-        p = db.execute("SELECT COUNT(*) FROM attendance WHERE date=? AND status='Present'", (today,)).fetchone()[0]
-        a = db.execute("SELECT COUNT(*) FROM attendance WHERE date=? AND status='Absent'", (today,)).fetchone()[0]
-        staff_users = db.execute("SELECT username,role,is_active FROM staff_accounts ORDER BY role,username").fetchall() if role == "admin" else []
-    return render_template("dashboard.html", role=role, staff=staff, students=students, departments=departments, courses=courses, semesters=semesters, subjects=subjects, faculty=faculty, allocations=allocations, assignments=assignments, recent=recent, pending=pending, total=total, present=p, absent=a, attendance_rate=round(100*p/total,1) if total else 0, staff_users=staff_users, now_date=date.today().isoformat())
+            # Faculty data is restricted to sessions owned by the signed-in
+            # faculty account. This prevents college-wide figures appearing
+            # on an individual faculty dashboard.
+            if staff:
+                faculty_id = staff["id"]
+                assignments = db.execute("""
+                    SELECT fs.*, sub.name, sub.code, sub.id AS subject_id
+                    FROM faculty_subjects fs
+                    JOIN subjects sub ON sub.id=fs.subject_id
+                    WHERE fs.faculty_id=?
+                    ORDER BY sub.code, fs.section
+                """, (faculty_id,)).fetchall()
+
+                recent = db.execute("""
+                    SELECT a.*, s.name, s.roll_no
+                    FROM attendance a
+                    JOIN students s ON s.id=a.student_id
+                    JOIN attendance_sessions x ON x.id=a.session_id
+                    WHERE x.faculty_id=?
+                    ORDER BY a.date DESC, a.id DESC
+                    LIMIT 30
+                """, (faculty_id,)).fetchall()
+
+                totals = db.execute("""
+                    SELECT COUNT(*) AS total,
+                           SUM(CASE WHEN a.status='Present' THEN 1 ELSE 0 END) AS present,
+                           SUM(CASE WHEN a.status='Absent' THEN 1 ELSE 0 END) AS absent
+                    FROM attendance a
+                    JOIN attendance_sessions x ON x.id=a.session_id
+                    WHERE x.faculty_id=?
+                """, (faculty_id,)).fetchone()
+
+                today_counts = db.execute("""
+                    SELECT SUM(CASE WHEN a.status='Present' THEN 1 ELSE 0 END) AS present,
+                           SUM(CASE WHEN a.status='Absent' THEN 1 ELSE 0 END) AS absent
+                    FROM attendance a
+                    JOIN attendance_sessions x ON x.id=a.session_id
+                    WHERE x.faculty_id=? AND a.date=?
+                """, (faculty_id, today)).fetchone()
+
+                pending = db.execute("""
+                    SELECT COUNT(*)
+                    FROM correction_requests cr
+                    JOIN attendance a ON a.id=cr.attendance_id
+                    JOIN attendance_sessions x ON x.id=a.session_id
+                    WHERE x.faculty_id=? AND cr.status='Pending'
+                """, (faculty_id,)).fetchone()[0]
+
+                # Active students in this faculty member's allocated
+                # subject/section groups (not the whole college roster).
+                total_students = db.execute("""
+                    SELECT COUNT(DISTINCT s.id)
+                    FROM faculty_subjects fs
+                    JOIN subjects sub ON sub.id=fs.subject_id
+                    JOIN students s
+                      ON lower(replace(trim(s.course),' ','')) =
+                         lower(replace(trim((SELECT c.name FROM courses c WHERE c.id=sub.course_id)),' ',''))
+                     AND COALESCE(s.section,'A')=COALESCE(fs.section,'A')
+                    WHERE fs.faculty_id=? AND s.is_active=1
+                """, (faculty_id,)).fetchone()[0]
+
+                total = totals["total"] or 0
+                p = totals["present"] or 0
+                a = totals["absent"] or 0
+                total_records = totals["total"] or 0
+
+                attendance_rate = (
+                round(100 * p / total_records, 1)
+                if total_records else 0
+                )
+
+                total = total_students
+            else:
+                assignments, recent, pending = [], [], 0
+                total, p, a, attendance_rate = 0, 0, 0, 0
+        else:
+            assignments = []
+            students = db.execute("""
+                SELECT s.*, d.name AS department
+                FROM students s
+                LEFT JOIN departments d ON d.id=s.department_id
+                WHERE s.is_active=1 ORDER BY s.name
+            """).fetchall()
+            recent = db.execute("""
+                SELECT a.*, s.name, s.roll_no
+                FROM attendance a JOIN students s ON s.id=a.student_id
+                ORDER BY a.date DESC, a.id DESC LIMIT 30
+            """).fetchall()
+            pending = db.execute(
+                "SELECT COUNT(*) FROM correction_requests WHERE status='Pending'"
+            ).fetchone()[0]
+            total = len(students)
+
+            attendance_totals = db.execute("""
+                SELECT
+                    COUNT(*) AS total,
+                    SUM(CASE WHEN status='Present' THEN 1 ELSE 0 END) AS present,
+                    SUM(CASE WHEN status='Absent' THEN 1 ELSE 0 END) AS absent
+                FROM attendance
+            """).fetchone()
+
+            p = attendance_totals["present"] or 0
+            a = attendance_totals["absent"] or 0
+            total_records = attendance_totals["total"] or 0
+
+            attendance_rate = (
+                round(100 * p / total_records, 1)
+                if total_records else 0
+            )
+
+        # Admin-only setup data. Faculty templates do not display these forms,
+        # but empty values keep the shared template context predictable.
+        if role == "admin":
+            students = db.execute("""
+                SELECT s.*, d.name AS department
+                FROM students s
+                LEFT JOIN departments d ON d.id=s.department_id
+                WHERE s.is_active=1 ORDER BY s.name
+            """).fetchall()
+            departments = db.execute("SELECT * FROM departments ORDER BY name").fetchall()
+            courses = db.execute("""
+                SELECT c.*, d.name AS department
+                FROM courses c LEFT JOIN departments d ON d.id=c.department_id
+                ORDER BY c.name
+            """).fetchall()
+            semesters = db.execute("""
+                SELECT se.*, c.name AS course
+                FROM semesters se LEFT JOIN courses c ON c.id=se.course_id
+                ORDER BY se.academic_year DESC, se.name
+            """).fetchall()
+            subjects = db.execute("""
+                SELECT sub.*, c.name AS course, se.name AS semester
+                FROM subjects sub
+                LEFT JOIN courses c ON c.id=sub.course_id
+                LEFT JOIN semesters se ON se.id=sub.semester_id
+                ORDER BY sub.code
+            """).fetchall()
+            faculty = db.execute("""
+                SELECT * FROM staff_accounts
+                WHERE role='faculty' AND is_active=1 ORDER BY username
+            """).fetchall()
+            allocations = db.execute("""
+                SELECT fs.id, st.username, sub.code, sub.name, fs.section
+                FROM faculty_subjects fs
+                JOIN staff_accounts st ON st.id=fs.faculty_id
+                JOIN subjects sub ON sub.id=fs.subject_id
+                ORDER BY st.username, sub.code
+            """).fetchall()
+        else:
+            students = departments = courses = semesters = subjects = faculty = allocations = []
+
+        staff_users = db.execute(
+            "SELECT username,role,is_active FROM staff_accounts ORDER BY role,username"
+        ).fetchall() if role == "admin" else []
+
+    return render_template(
+        "dashboard.html", role=role, staff=staff, students=students,
+        departments=departments, courses=courses, semesters=semesters,
+        subjects=subjects, faculty=faculty, allocations=allocations,
+        assignments=assignments, recent=recent, pending=pending,
+        total=total, present=p, absent=a, attendance_rate=attendance_rate,
+        staff_users=staff_users, now_date=date.today().isoformat()
+    )
 
 
 @app.post("/students/add")
