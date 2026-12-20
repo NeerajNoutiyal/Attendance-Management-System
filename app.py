@@ -819,6 +819,62 @@ def export_csv():
     return Response("\ufeff"+output.getvalue(),mimetype="text/csv",headers={"Content-Disposition":"attachment; filename=attendflow-attendance.csv"})
 
 
+@app.get("/export/subject-defaulters.csv")
+@login_required("admin","hod","management")
+def export_subject_defaulters():
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "Student", "Roll No", "Section", "Subject Code", "Subject",
+        "Total Classes", "Present", "Absent", "Attendance Percentage",
+        "Shortage Percentage Points"
+    ])
+
+    with connect_db() as db:
+        rows = db.execute("""
+            SELECT
+                s.name,
+                s.roll_no,
+                s.section,
+                sub.code,
+                sub.name AS subject_name,
+                COUNT(a.id) AS total,
+                SUM(CASE WHEN a.status='Present' THEN 1 ELSE 0 END) AS present,
+                SUM(CASE WHEN a.status='Absent' THEN 1 ELSE 0 END) AS absent,
+                ROUND(
+                    100.0 * SUM(CASE WHEN a.status='Present' THEN 1 ELSE 0 END)
+                    / COUNT(a.id), 1
+                ) AS pct
+            FROM attendance a
+            JOIN students s ON s.id = a.student_id
+            JOIN attendance_sessions x ON x.id = a.session_id
+            JOIN subjects sub ON sub.id = x.subject_id
+            WHERE s.is_active = 1
+            GROUP BY s.id, sub.id
+            HAVING COUNT(a.id) > 0
+               AND 100.0 * SUM(CASE WHEN a.status='Present' THEN 1 ELSE 0 END)
+                   / COUNT(a.id) < 75
+            ORDER BY pct ASC, s.name ASC
+        """).fetchall()
+
+        for r in rows:
+            pct = r["pct"] or 0
+            writer.writerow([
+                r["name"], r["roll_no"], r["section"], r["code"],
+                r["subject_name"], r["total"], r["present"] or 0,
+                r["absent"] or 0, pct, round(75 - pct, 1)
+            ])
+
+    return Response(
+        "\ufeff" + output.getvalue(),
+        mimetype="text/csv",
+        headers={
+            "Content-Disposition":
+            "attachment; filename=attendflow-subject-defaulters.csv"
+        }
+    )
+
+
 @app.get("/audit")
 @login_required("admin","management")
 def audit_page():
